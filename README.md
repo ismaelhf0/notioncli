@@ -1,0 +1,208 @@
+# nt — Notion Tasks Tracker CLI
+
+A fast, retro terminal front door to a Notion **Tasks Tracker** database.
+Notion stays the single source of truth; `nt` just lets you see and change
+tasks without leaving the terminal.
+
+Schema-driven: it reads your database schema at startup, so new clients,
+statuses, options — even brand-new columns — show up automatically. New
+columns become new filter flags (`--your-column`) on the next run.
+
+Two ways to use it: scriptable subcommands, and a full-screen interactive UI
+(`nt` with no arguments).
+
+## Setup
+
+### 1. Create a Notion integration
+1. Go to <https://www.notion.so/my-integrations> → **New integration**.
+2. Pick the workspace, give it a name (e.g. `nt`). Type: **Internal**.
+3. Copy the **Internal Integration Secret** (starts with `secret_` / `ntn_`).
+
+### 2. Connect the integration to your database
+Open the Tasks Tracker database in Notion → **•••** (top-right) →
+**Connections** → add your integration. Without this you'll get a 404.
+
+### 3. Export the token
+```bash
+export NOTION_TOKEN=secret_xxxxxxxx
+# the data source id of your Tasks Tracker database (required):
+export NOTION_DATA_SOURCE_ID=your_data_source_id
+```
+Find the data source id by opening the database as a full page in Notion and
+copying it from the URL.
+Put those in your `~/.zshrc` to persist them. See `.env.example`.
+
+> Uses the Notion API version `2025-09-03` (data sources).
+
+## Install
+```bash
+npm install
+npm run build
+npm link        # exposes the `nt` command globally
+```
+Then `nt --help`. During development, `npm run dev` rebuilds on save.
+
+## Usage
+
+```bash
+nt ls                      # open tasks (excludes Done/completed), by due date
+nt ls -c acme              # filter by client (prefix match: -c ac works)
+nt ls -s wait              # status "waiting for validation"
+nt ls -p hi                # priority High
+nt ls -q login             # search name + description
+nt ls --today              # due today or overdue
+nt ls -a                   # include done tasks
+nt ls --json               # machine-readable
+nt ls --cols name,status,due,Effort\ level   # choose columns
+
+nt show 3                  # details for task #3 from the last `nt ls`
+nt show <page-id>          # or a raw Notion page id
+nt show 3 --json
+
+nt add "Fix the login bug" -c acme -p high -t "Bug,Client Work" -d tomorrow --desc "it 500s"
+nt add "Ship v2" --set "Effort level=Large" --set "Due date=+3d"
+
+nt start 2                 # -> In progress
+nt done 2                  # -> Done
+nt status 2 wait           # -> waiting for validation (prefix match)
+
+nt refresh                 # re-pull schema after adding columns/options in Notion
+```
+
+### Interactive UI
+Run `nt` with no arguments for a full-screen view:
+
+```
+▓▓ nt · notion tasks   client:all · 36 shown
+#   TASK                     STATUS        PRIO   CLIENT   DUE
+› 1 Fix the login bug        In progress   High   acme     2026-10-20
+  2 Ship v2                  To Do         Medium globex   2026-10-24
+...
+↑↓ move · enter details · d done · s start · c client · / search · a add · o open · r refresh · q quit
+```
+
+| Key | Action |
+|---|---|
+| `↑`/`↓` (or `k`/`j`) | move selection |
+| `←`/`→` | select an editable column (Status / Priority / client); `esc` deselects |
+| `enter` | with a column selected: open a dropdown to change it; otherwise task details |
+| `d` | mark Done |
+| `s` | Start (In progress) |
+| `c` | cycle client filter (all → each client) |
+| `/` | search (type, enter/esc to apply) |
+| `a` | add task (inline form; ↑↓/tab move fields, dropdowns for Client/Priority/Type, enter opens picker / submits on last, esc cancels) |
+| `o` | open selected task in browser |
+| `r` | refresh from Notion (re-pulls schema too) |
+| `b` | toggle the **kanban board** view |
+| `q` | quit |
+
+#### Kanban board (`b`)
+A column-per-status board. Columns follow your Status options (so new statuses
+appear automatically). More columns than fit the terminal scroll horizontally.
+
+| Key | Action |
+|---|---|
+| `←`/`→` | move between columns (scrolls when you hit the edge) |
+| `↑`/`↓` | move between cards in a column |
+| `Shift`+`←`/`→` | **move the selected card** to the previous/next status (optimistic, persists to Notion) |
+| `<` / `>` | same as Shift+arrows (fallback for terminals that eat Shift+arrow) |
+| `enter` | card details · `b` back to list · `c` client · `a` add · `q` quit |
+
+The board respects the active client filter and search.
+
+Status changes are **optimistic**: the list updates instantly and rolls back
+with an error line if Notion rejects the call. Piping `nt` to a non-TTY falls
+back to the plain `nt ls` list.
+
+#### Retro CRT theme
+The UI runs full-screen with a phosphor look. It sets the terminal's own
+foreground/background (via OSC escapes) on launch and restores them on quit.
+Choose a palette with `NT_THEME`:
+
+| `NT_THEME` | Look |
+|---|---|
+| `green` (default) | green-on-black phosphor (VT100/Apple II) |
+| `amber` | amber-on-black phosphor (P3) |
+| `blue` | white/cyan on blue (Norton Commander / DOS) |
+| `color` | keep semantic colors (red overdue, blue in-progress…) on black |
+
+```bash
+NT_THEME=amber nt
+```
+Monochrome themes (green/amber) show emphasis with bold/dim/inverse instead of
+hue, so overdue and High-priority items read as bright, done items as dim.
+
+#### Animations (NT_FX)
+Pure-ANSI retro motion effects — they're just bytes, so they **work over SSH
+and in any terminal** (unlike GPU shader effects, which only exist if your
+*local* terminal is something like cool-retro-term):
+
+- **boot** — CRT power-on on launch: scanline sweep + typed boot log, then the
+  list. Skippable with any key.
+- **afterglow** — a changed row (done/start/inline edit/add) flashes bright for
+  a moment, like phosphor burn-in.
+- **blink** — blinking cursor on the selected row.
+- **flicker** — occasional subtle whole-list brightness dip.
+
+All on by default. Control with `NT_FX`:
+```bash
+NT_FX=off nt                 # no animations (fast; good for slow links)
+NT_FX=boot,afterglow nt      # only these
+```
+Animations auto-disable when output isn't an interactive terminal.
+
+> Want real glow/scanlines/curvature too? Run `nt` inside
+> [cool-retro-term](https://github.com/Swordfish90/cool-retro-term) — its
+> shaders sit *under* our output and stack with the green theme. That layer is
+> local to wherever you're sitting, so it won't follow you over SSH; the
+> `NT_FX` effects above will.
+
+### How numbers work
+`nt ls` prints a numbered list and caches the id→number map in
+`~/.config/nt/last.json`. `show`/`start`/`done`/`status` accept those numbers
+or a raw page id. Re-run `nt ls` if the list is stale.
+
+### Dynamic flags
+Every filterable property becomes a flag, named from the property
+(`Task type` → `--task-type`, `Due date` → `--due-date`). Common ones also get
+short aliases: `-c` client, `-s` status, `-p` priority, `-t` task type,
+`-d` due date. Add a `Sprint` select in Notion, run `nt refresh`, and
+`nt ls --sprint foo` just works.
+
+Option values are case-insensitive with prefix/substring matching; a bad value
+prints the list of valid options. Formula / rollup / relation columns are
+read-only: shown in `nt show` and `--json`, but not filterable or settable.
+
+### Colors
+Red = overdue / High priority. Yellow = due today / Medium. Blue = In progress.
+Green = done. Colors turn off automatically when output isn't a TTY (pipes,
+redirects) or when `NO_COLOR` is set.
+
+## Config & env
+| Var | Meaning |
+|---|---|
+| `NOTION_TOKEN` | Integration secret (required) |
+| `NOTION_DATA_SOURCE_ID` | Data source id of your Tasks Tracker (required) |
+| `NO_COLOR` | Disable color |
+| `XDG_CONFIG_HOME` | Overrides where `~/.config/nt` lives |
+
+Cache lives in `~/.config/nt/` (`schema.json`, `last.json`). Schema is
+re-pulled automatically after 10 minutes, or on demand with `nt refresh`.
+
+## Develop
+```bash
+npm test          # vitest (mappers, filters, dates, option matching)
+npm run typecheck
+npm run build
+```
+
+## Project layout
+```
+src/
+  cli.ts            commander entry, builds dynamic flags from the schema
+  config.ts         paths, env, defaults
+  notion/           client (auth, backoff, errors), schema, queries, mappers
+  lib/              dates, options, coerce, filters, display, numcache, schemaFlags
+  commands/         ls, show, add, mutate (start/done/status), refresh, render
+  ui/               App, TaskList, TaskDetail, AddForm, TextInput, useTasks, theme
+```

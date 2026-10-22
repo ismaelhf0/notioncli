@@ -1,0 +1,102 @@
+# CLAUDE.md — project state & working notes
+
+`nt`: retro CLI + full-screen TUI for a Notion "Tasks Tracker" database.
+Node 20, TypeScript, ESM. Notion SDK `@notionhq/client` API `2025-09-03`
+(data sources). Build with tsup → `dist/cli.js` (bin `nt`). Tests: vitest.
+
+## Status: Parts 1 & 2 complete + 3 feature rounds done
+- **Part 1** (scriptable commands) — done, tested on the real DB.
+- **Part 2** (Ink TUI) — done.
+- **Mods done:** fullscreen (alt-screen + OSC), dropdown pickers + inline list
+  edit, green-phosphor CRT theme, Track-B ANSI animations, kanban board.
+- 40 tests pass. `npm run typecheck`, `npm test`, `npm run build` all clean.
+
+## How the user works (important)
+- Likes **omarchy / retro CLI** aesthetic. Approves direction before big builds;
+  likes a short plan + discussion first on large features.
+- Wants **everything in the Tasks Tracker to appear here, and anything added via
+  nt to land in Notion** → the whole thing is **schema-driven / dynamic**, do NOT
+  hardcode option lists or columns.
+- Caveman mode is ON in session (hook-enforced): terse replies, full technical
+  substance. Code/commits/security written normally.
+
+## Key decisions
+- **Fully dynamic**: filter flags, table columns, dropdowns, board columns all
+  derive from the live schema. New Notion column → new `--slug` flag + usable in
+  UI after `nt refresh`. Formula/rollup/relation = read-only (shown, not editable).
+- **Track B animations**: effects are pure ANSI bytes so they survive SSH / any
+  terminal. Real CRT glow/scanlines only come from running inside
+  cool-retro-term (local emulator, does NOT follow over SSH). Documented in README.
+- **Fullscreen** via alt-screen buffer + OSC 10/11 to set terminal fg/bg
+  (`<Box>` has no backgroundColor in this ink v5). Restored on exit.
+- **Done = "Done" OR "completed"** everywhere (`DONE_STATUSES`, `isDoneStatus`).
+
+## Config / env
+- `NOTION_TOKEN` — required secret. Never log/hardcode/commit it. (A dev token
+  was once pasted in chat — treat any such token as compromised and rotate it.)
+- `NOTION_DATA_SOURCE_ID` — required (no hardcoded default; scrubbed for public repo).
+- `NT_THEME` = green (default) | amber | blue | color.
+- `NT_FX` = (unset/on/all) | off/none | comma list of `boot,afterglow,blink,flicker`.
+- Cache in `~/.config/nt/`: `schema.json` (10min TTL), `last.json` (ls numbering).
+
+## Architecture
+```
+src/
+  cli.ts             commander entry; builds dynamic flags from cached schema
+  config.ts          paths, env, defaults, DONE_STATUSES, NOTION_VERSION
+  notion/
+    client.ts        SDK init, token guard, 429/5xx backoff, friendly errors (NtError)
+    schema.ts        fetch+cache schema, parseSchema, getCachedSchemaSync
+    queries.ts       dataSources.query (paginated), get/create/updateTask
+    mappers.ts       Notion page -> Task (PropValue union), isDoneStatus
+    types.ts         PropType/PropSchema/Schema/Task/PropValue
+  lib/
+    dates.ts         parseDueDate (YYYY-MM-DD|today|tomorrow|+Nd), overdue/today
+    options.ts       matchOption (case-insens prefix/substring), slugifyProp
+    coerce.ts        value -> Notion property payload (see GOTCHA below)
+    filters.ts       applyFilters, sortByDue, dueDateProp
+    display.ts       propValueToString (shared by filters + render)
+    numcache.ts      resolveRef (# from last ls, or raw page id)
+    schemaFlags.ts   schema -> commander flags, collectPropFilters
+  commands/
+    ls/show/add/mutate(start,done,status)/refresh.ts, context.ts, render.ts (chalk)
+  ui/
+    index.ts         startUI: non-TTY->cmdLs; else alt-screen + playBoot + render
+    App.tsx          modes: list|detail|add|search|board; all keybindings
+    TaskList.tsx     list table + inline-edit column highlight + fx
+    Board.tsx        kanban: buildColumns, horizontal scroll, COL_W
+    TaskDetail.tsx   detail panel
+    AddForm.tsx      add form (text fields + Dropdown for option props)
+    Dropdown.tsx / OptionList.tsx   collapsible picker / pop-up list (multi via space)
+    TextInput.tsx    minimal controlled input
+    useTasks.ts      load + optimistic mutateStatus/mutateProp + rollback + glow
+    theme.ts         MODE/palette, Style bundles (base/muted/accent, *Style fns), OSC hex
+    fx.ts            NT_FX gate + playBoot() CRT boot animation
+```
+
+## Commands (CLI)
+`nt ls` (filters: `-c -s -p -t -d` + any `--slug`, `-q`, `--today`, `-a`, `--json`,
+`--cols`), `nt show <#|id>`, `nt add "name" [-c -p -s -t -d --desc --set "Prop=val"]`,
+`nt start/done/status <#>`, `nt refresh`. `nt` no-args → TUI.
+
+## TUI keys
+List: ↑↓ move · ←→ pick editable column (Status/Priority/client) · enter edit-or-detail
+· d done · s start · b board · c client · / search · a add · o open · r refresh · q.
+Board: ←→ column · ↑↓ card · Shift+←→ or `<`/`>` move card · enter detail · b list.
+Only the `›` arrow blinks (user asked: not the whole title).
+
+## GOTCHAS (bugs already hit — don't reintroduce)
+- `coerceToProperty` MUST return `{ [prop.name]: payload }`, NOT the bare
+  `{ select: {...} }`. Bare form caused `status is not a property that exists`.
+  Locked by `coerce.test.ts`.
+- `<Box>` in this ink version has no `backgroundColor` — use OSC for bg, not Box.
+- react-jsx runtime: do NOT `import React` in .tsx (noUnusedLocals errors);
+  `index.ts` uses `React.createElement` so it keeps the import.
+- `ui.test.tsx` sets `process.env.NT_FX="off"` at module top so animation timers
+  don't leak; keep that.
+- Tests mock `notion/schema.js` + `notion/queries.js`; pure logic tested directly.
+
+## Open thread
+- The user's long-ago "also make some kind of…" turned out to be the kanban
+  board — now done. Nothing else pending unless they raise it.
+- Not a git repo. No commits made (user hasn't asked).
