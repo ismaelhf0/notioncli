@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Text, useApp, useInput, useStdout } from "ink";
 import { spawn } from "node:child_process";
 import { useTasks, visibleTasks } from "./useTasks.js";
@@ -10,7 +10,8 @@ import { OptionList } from "./OptionList.js";
 import { Board, buildColumns, COL_W } from "./Board.js";
 import { SPINNER_FRAMES, ACCENT, base, muted } from "./theme.js";
 import { fx } from "./fx.js";
-import { FilterSpec } from "../lib/filters.js";
+import { FilterSpec, SORT_MODES, SortMode } from "../lib/filters.js";
+import { Task } from "../notion/types.js";
 import { propValueToString } from "../lib/display.js";
 import { isDoneStatus } from "../notion/mappers.js";
 
@@ -27,7 +28,10 @@ const HELP: { title: string; keys: [string, string][] }[] = [
       ["enter", "open task (view + edit every field)"],
       ["←→ then enter", "pick Status / Priority / client inline"],
       ["d / s", "mark Done / In progress"],
-      ["u", "undo last change"],
+      ["u", "undo last change (also trash)"],
+      ["x", "move to Notion trash (asks first)"],
+      ["t", "only due today / overdue"],
+      ["v", "sort: due → priority → recent → name"],
       ["a", "add a task"],
       ["/", "search (esc clears)"],
       ["c", "filter by client"],
@@ -78,6 +82,29 @@ function HelpSection({ sec }: { sec: (typeof HELP)[number] }) {
     </Box>
   );
 }
+
+/** y confirms, anything else cancels. */
+function Confirm({ text, onYes, onNo }: { text: string; onYes: () => void; onNo: () => void }) {
+  useInput((input) => (input === "y" || input === "Y" ? onYes() : onNo()));
+  return (
+    <Box borderStyle="round" borderColor="red" paddingX={1}>
+      <Text color="red" bold wrap="truncate-end">
+        {text} <Text {...muted}>y yes · any other key no</Text>
+      </Text>
+    </Box>
+  );
+}
+
+/** Seconds between background refreshes (NT_REFRESH, default 60, 0 = off). */
+const REFRESH_MS = (() => {
+  const n = Number(process.env.NT_REFRESH ?? 60);
+  return Number.isFinite(n) && n > 0 ? Math.max(15, n) * 1000 : 0;
+})();
+
+const clock = (ms: number) => {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
 
 /** Key reference. Two columns so it fits a 24-row terminal. */
 function Help({ onClose }: { onClose: () => void }) {
@@ -150,7 +177,10 @@ export function App() {
   const [cardSel, setCardSel] = useState(0);
   const [help, setHelp] = useState(false);
   const [clientPicking, setClientPicking] = useState(false);
-  const overlay = help || clientPicking;
+  const [confirmTrash, setConfirmTrash] = useState<Task | null>(null);
+  const [today, setToday] = useState(false);
+  const [sort, setSort] = useState<SortMode>("due");
+  const overlay = help || clientPicking || confirmTrash !== null;
 
   // blinking cursor on the selected row
   useEffect(() => {
@@ -194,13 +224,14 @@ export function App() {
     () => ({
       props: (clientFilter ? { client: clientFilter } : {}) as Record<string, string>,
       search: query || undefined,
+      today,
     }),
-    [clientFilter, query],
+    [clientFilter, query, today],
   );
 
   const tasks = useMemo(
-    () => visibleTasks(store.all, store.schema, spec),
-    [store.all, store.schema, spec],
+    () => visibleTasks(store.all, store.schema, spec, sort),
+    [store.all, store.schema, spec, sort],
   );
 
   // board: group tasks (incl. done) into status columns
@@ -241,12 +272,32 @@ export function App() {
 
   const [detailId, setDetailId] = useState<string | null>(null);
 
-  // keep selection in range
+  // Keep the cursor on the same task when the list changes underneath it
+  // (background refresh, re-sort); if that task left the list, stay in place.
+  const selectedId = useRef<string | null>(null);
   useEffect(() => {
-    if (selected >= tasks.length) setSelected(Math.max(0, tasks.length - 1));
-  }, [tasks.length, selected]);
+    const id = selectedId.current;
+    const idx = id ? tasks.findIndex((t) => t.id === id) : -1;
+    if (idx >= 0 && idx !== selected) setSelected(idx);
+    else if (selected >= tasks.length) setSelected(Math.max(0, tasks.length - 1));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tasks]);
 
   const current = tasks[selected];
+  selectedId.current = current?.id ?? null;
+
+  // Background refresh so edits made in Notion show up without pressing r.
+  const busy = picking || overlay || mode === "add" || mode === "search";
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  useEffect(() => {
+    if (!REFRESH_MS) return;
+    const t = setInterval(() => {
+      if (!busyRef.current) void store.load(false, true);
+    }, REFRESH_MS);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const detailTask = store.all.find((t) => t.id === detailId) ?? current;
   // header(1) + margins(2) + footer(1) + table header(1) + spare row(1) + 1
   const viewRows = Math.max(3, rows - 8);
@@ -281,6 +332,12 @@ export function App() {
         if (current) void store.mutateStatus(current.id, "In progress");
       } else if (input === "u") {
         void store.undo();
+      } else if (input === "x") {
+        if (current) setConfirmTrash(current);
+      } else if (input === "t") {
+        setToday((v) => !v);
+      } else if (input === "v") {
+        setSort((m) => SORT_MODES[(SORT_MODES.indexOf(m) + 1) % SORT_MODES.length]);
       } else if (input === "c") {
         setClientPicking(true);
       } else if (input === "/") {
@@ -349,7 +406,10 @@ export function App() {
           setMode("detail");
         }
       } else if (input === "u") void store.undo();
-      else if (input === "?") setHelp(true);
+      else if (input === "x") {
+        const t = cur?.cards[cardSel];
+        if (t) setConfirmTrash(t);
+      } else if (input === "?") setHelp(true);
       else if (input === "b" || key.tab || key.escape) setMode("list");
       else if (input === "c") setClientPicking(true);
       else if (input === "/") {
@@ -399,6 +459,8 @@ export function App() {
     ? Math.min(12, pickerOptions(editCol !== null ? (editCols[editCol] ?? null) : null)) + 5
     : clientPicking
       ? Math.min(12, clientOptions.length) + 5
+      : confirmTrash
+        ? 4
       : mode === "search"
         ? 2
         : 0;
@@ -414,24 +476,42 @@ export function App() {
     // Height is one row short of the terminal on purpose: when Ink's output
     // fills the whole screen it clears the terminal on every frame (flicker).
     <Box flexDirection="column" width={cols} height={rows - 1} paddingX={1} paddingY={0}>
-      {/* header */}
-      <Box>
+      {/* header: flat sibling texts (nested texts get mis-measured and wrap/cut) */}
+      <Box flexShrink={0} overflow="hidden">
         <Text {...base} bold color={ACCENT}>
           ▓▓ nt
         </Text>
-        <Text {...muted}> · notion tasks</Text>
-        <Text {...base}>  </Text>
-        <Text {...muted}>
-          client:<Text {...base} color={ACCENT}>{clientLabel}</Text>
-          {query ? (
-            <Text {...muted}>
-              {" "}
-              · search:<Text {...base} color={ACCENT}>{query}</Text>
-            </Text>
-          ) : null}
-          {" "}
-          · {mode === "board" ? `${boardColumns.reduce((n, c) => n + c.cards.length, 0)} on board` : `${tasks.length} open`}
+        <Text {...muted}> · notion tasks  client:</Text>
+        <Text {...base} color={ACCENT}>
+          {clientLabel}
         </Text>
+        {today ? <Text {...muted}> · </Text> : null}
+        {today ? (
+          <Text {...base} color={ACCENT}>
+            due≤today
+          </Text>
+        ) : null}
+        {sort !== "due" ? <Text {...muted}> · sort:</Text> : null}
+        {sort !== "due" ? (
+          <Text {...base} color={ACCENT}>
+            {sort}
+          </Text>
+        ) : null}
+        {query ? <Text {...muted}> · search:</Text> : null}
+        {query ? (
+          <Text {...base} color={ACCENT}>
+            {query}
+          </Text>
+        ) : null}
+        <Text {...muted}>
+          {" · "}
+          {mode === "board" ? `${boardColumns.reduce((n, c) => n + c.cards.length, 0)} on board` : `${tasks.length} open`}
+        </Text>
+        {store.offlineSince ? (
+          <Text color="red" bold>
+            {"  "}● offline · saved {clock(store.offlineSince)} · read-only
+          </Text>
+        ) : null}
         {store.loading ? (
           <Text {...muted}>
             {"  "}
@@ -480,10 +560,13 @@ export function App() {
             onStatus={(st) => void store.mutateStatus(detailTask.id, st)}
             onUndo={() => void store.undo()}
             onHelp={() => setHelp(true)}
+            onTrash={() => setConfirmTrash(detailTask)}
             onQuit={() => exit()}
           />
         ) : tasks.length === 0 ? (
-          <Text {...muted}>  no tasks match · press c to change client, / to clear search, a to add</Text>
+          <Text {...muted}>
+            {"  "}no tasks match{today ? " · t shows all dates" : ""}{query ? " · esc clears search" : ""} · c client · a add
+          </Text>
         ) : (
           <TaskList
             width={cols}
@@ -517,6 +600,22 @@ export function App() {
               if (vals.length) void store.mutateProp(current.id, activeProp, vals.join(", "));
             }}
             onCancel={() => setPicking(false)}
+          />
+        </Box>
+      ) : null}
+
+      {/* trash confirmation */}
+      {confirmTrash ? (
+        <Box marginTop={1}>
+          <Confirm
+            text={`Move "${confirmTrash.title}" to Notion trash?`}
+            onYes={() => {
+              const t = confirmTrash;
+              setConfirmTrash(null);
+              if (mode === "detail") setMode("list");
+              void store.trash(t.id);
+            }}
+            onNo={() => setConfirmTrash(null)}
           />
         </Box>
       ) : null}
@@ -563,12 +662,12 @@ export function App() {
             </Text>
           ) : (
             <Text {...muted} wrap="truncate-end">
-              ? help · enter open · d done · s start · u undo · a add · / search{query ? " (esc clears)" : ""} · c client · b board · r reload · q quit
+              ? help · enter open · d done · s start · u undo · a add · / search{query ? " (esc clears)" : ""} · t today · v sort · c client · b board · x trash · q quit
             </Text>
           )
         ) : mode === "board" ? (
           <Text {...muted} wrap="truncate-end">
-            ? help · ←→ ↑↓ move · {"< >"} move card · enter open · u undo · b list · c client · a add · q quit
+            ? help · ←→ ↑↓ move · {"< >"} move card · enter open · u undo · x trash · b list · c client · a add · q quit
           </Text>
         ) : (
           <Text {...muted}> </Text>

@@ -52,6 +52,15 @@ export async function createTask(
   return mapPage(page, schema);
 }
 
+/** Move a task to Notion's trash (restorable there for 30 days), or back out. */
+export async function trashTask(pageId: string, inTrash: boolean): Promise<void> {
+  const client = getClient();
+  await withNotion(
+    () => client.pages.update({ page_id: pageId, in_trash: inTrash } as any),
+    inTrash ? "trash page" : "restore page",
+  );
+}
+
 export async function updateTask(
   pageId: string,
   properties: Record<string, unknown>,

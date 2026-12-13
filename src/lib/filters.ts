@@ -133,3 +133,31 @@ export function sortByDue(tasks: Task[], schema: Schema): Task[] {
     return 0;
   });
 }
+
+export type SortMode = "due" | "priority" | "recent" | "name";
+export const SORT_MODES: SortMode[] = ["due", "priority", "recent", "name"];
+
+/**
+ * Sort for the list view. Ties fall back to due date, so "priority" means
+ * "high first, then soonest due". Priority order follows the option order in
+ * Notion (High, Medium, Low…); tasks without one sort last.
+ */
+export function sortTasks(tasks: Task[], schema: Schema, mode: SortMode = "due"): Task[] {
+  const byDue = sortByDue(tasks, schema);
+  if (mode === "due") return byDue;
+  const dueRank = new Map(byDue.map((t, i) => [t.id, i]));
+  const tie = (a: Task, b: Task) => (dueRank.get(a.id) ?? 0) - (dueRank.get(b.id) ?? 0);
+  if (mode === "recent") {
+    return [...byDue].sort((a, b) => (b.lastEditedTime ?? "").localeCompare(a.lastEditedTime ?? "") || tie(a, b));
+  }
+  if (mode === "name") {
+    return [...byDue].sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }) || tie(a, b));
+  }
+  const prop = schema.props.find((p) => p.name === "Priority" && p.options);
+  const order = new Map((prop?.options ?? []).map((o, i) => [o.name, i]));
+  const rank = (t: Task) => {
+    const v = propValueToString(t.values["Priority"]);
+    return order.has(v) ? order.get(v)! : Number.MAX_SAFE_INTEGER;
+  };
+  return [...byDue].sort((a, b) => rank(a) - rank(b) || tie(a, b));
+}

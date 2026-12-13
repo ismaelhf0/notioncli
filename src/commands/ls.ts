@@ -5,6 +5,9 @@ import { buildFlagDefs, collectPropFilters } from "../lib/schemaFlags.js";
 import { saveLastList } from "../lib/numcache.js";
 import { banner, renderTaskTable } from "./render.js";
 import { propValueToString } from "../lib/display.js";
+import { readTasksCache, saveTasksCache } from "../lib/taskcache.js";
+import { isOffline } from "../notion/client.js";
+import { Task } from "../notion/types.js";
 
 export interface LsOpts {
   search?: string;
@@ -27,7 +30,17 @@ export async function cmdLs(opts: LsOpts): Promise<void> {
     all: Boolean(opts.all),
   };
 
-  const all = await queryAllTasks(schema);
+  let all: Task[];
+  try {
+    all = await queryAllTasks(schema);
+    saveTasksCache(all);
+  } catch (err) {
+    const cache = isOffline(err) ? readTasksCache() : null;
+    if (!cache) throw err;
+    all = cache.tasks;
+    const at = new Date(cache.savedAt).toLocaleString();
+    console.error(`nt: offline, showing the list saved ${at}.`);
+  }
   const filtered = sortByDue(applyFilters(all, schema, spec), schema);
 
   // cache numbering for subsequent commands

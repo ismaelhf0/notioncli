@@ -25,7 +25,11 @@ Open the Tasks Tracker database in Notion → **•••** (top-right) →
 ### 3. Enter the token
 Run `nt` (or `nt login` any time later). If no credentials are found, a setup
 screen asks for the token and the database link, checks them with Notion, and
-saves them to `~/.config/nt/credentials.json` (owner-only, mode 600). You can
+saves them. The token goes into your desktop keyring (GNOME Keyring / KWallet via
+`secret-tool`); without one it falls back to `~/.config/nt/credentials.json`
+(owner-only, mode 600). Tokens saved in plain text by older versions are moved
+into the keyring automatically. `nt logout` removes the token and all cached
+task data. Set `NT_NO_KEYRING=1` to keep the token in the file. You can
 paste the database URL; `nt` finds its data source id for you.
 
 Or use environment variables instead (they take priority over the saved file):
@@ -95,7 +99,10 @@ Press `?` any time for the key reference.
 | `enter` | open the task: every field shown, ↑↓ to pick one, `enter`/`e` to edit it (empty value clears it) |
 | `←`/`→` then `enter` | quick-pick Status / Priority / client right in the list; `esc` deselects |
 | `d` / `s` | mark Done / In progress |
-| `u` | **undo** the last change (status, field edit, board move…) |
+| `u` | **undo** the last change (status, field edit, board move, trash) |
+| `x` | move the task to Notion's trash (asks first; `u` brings it back) |
+| `t` | only tasks due today or overdue |
+| `v` | sort: due → priority → recently edited → name |
 | `c` | filter by client (picker with open-task counts) |
 | `/` | search as you type; `enter` keeps it, `esc` clears it |
 | `a` | add a task: one field per writable column in your database, client pre-filled from the filter; `ctrl+s` saves |
@@ -104,6 +111,14 @@ Press `?` any time for the key reference.
 | `b` | kanban board |
 | `?` | help |
 | `q` | quit |
+
+The list refreshes from Notion every 60 seconds (set `NT_REFRESH=<seconds>`,
+`0` turns it off), so edits made elsewhere show up on their own. Before saving a
+change, nt checks Notion still has the value you were looking at; if someone
+changed that field meanwhile, nothing is overwritten and your view updates.
+
+Offline? nt shows the last list it loaded, marked read-only, and `nt ls` does
+the same.
 
 The table adapts to the terminal width: on narrow terminals Priority, then
 Client, then Due are dropped so rows never wrap.

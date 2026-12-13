@@ -54,6 +54,7 @@ export function Setup({ onDone }: Props) {
   const [frame, setFrame] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [savedIn, setSavedIn] = useState("");
 
   const submit = async () => {
     const t = token.replace(/\s+/g, "");
@@ -73,9 +74,10 @@ export function Setup({ onDone }: Props) {
     const spin = setInterval(() => setFrame((f) => (f + 1) % SPINNER_FRAMES.length), 80);
     try {
       const ds = await resolveDataSource(t, id);
-      saveCredentials({ token: t, dataSourceId: ds.id });
+      const where = saveCredentials({ token: t, dataSourceId: ds.id });
       resetClient();
       setSaved(ds.title);
+      setSavedIn(where === "keyring" ? "the system keyring" : credentialsPath());
       setTimeout(onDone, 900);
     } catch (err) {
       const msg = isNetworkError(err)
@@ -135,7 +137,7 @@ export function Setup({ onDone }: Props) {
       </Box>
       <Box marginTop={1}>
         {saved ? (
-          <Text {...accentStyle}>✓ Connected to “{saved}”. Saved to {credentialsPath()}</Text>
+          <Text {...accentStyle}>✓ Connected to “{saved}”. Token saved in {savedIn}.</Text>
         ) : busy ? (
           <Text {...base}>{SPINNER_FRAMES[frame]} checking with Notion…</Text>
         ) : error ? (

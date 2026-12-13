@@ -1,12 +1,17 @@
 import { Client, APIErrorCode, ClientErrorCode, LogLevel, isNotionClientError } from "@notionhq/client";
-import { NOTION_VERSION, getToken } from "../config.js";
+import { NOTION_VERSION, getToken, readCredentials } from "../config.js";
 
 export class NtError extends Error {
-  constructor(message: string) {
+  /** "offline" when Notion couldn't be reached at all. */
+  code?: "offline";
+  constructor(message: string, code?: "offline") {
     super(message);
     this.name = "NtError";
+    this.code = code;
   }
 }
+
+export const isOffline = (err: unknown) => err instanceof NtError && err.code === "offline";
 
 let cached: Client | null = null;
 
@@ -18,6 +23,12 @@ export function resetClient(): void {
 export function getClient(): Client {
   if (cached) return cached;
   const token = getToken();
+  if (!token && readCredentials().tokenIn === "keyring") {
+    throw new NtError(
+      "Couldn't read your Notion token from the system keyring (locked, or no desktop session here).\n" +
+        "Unlock the keyring and try again, run `nt login`, or set NOTION_TOKEN.",
+    );
+  }
   if (!token) {
     throw new NtError(
       "NOTION_TOKEN is not set.\n" +
@@ -129,7 +140,7 @@ export async function withNotion<T>(
           await sleep(backoff(attempt));
           continue;
         }
-        throw new NtError(OFFLINE_MESSAGE);
+        throw new NtError(OFFLINE_MESSAGE, "offline");
       }
       throw err;
     }

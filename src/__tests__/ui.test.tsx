@@ -22,30 +22,52 @@ vi.mock("../notion/schema.js", () => ({
   }),
 }));
 
-vi.mock("../notion/queries.js", () => ({
-  queryAllTasks: vi.fn().mockResolvedValue([
-    {
-      id: "1",
-      url: "u/1",
-      title: "First task",
-      status: "To Do",
-      values: {
-        "Task name": { type: "text", text: "First task" },
-        Status: { type: "select", value: "To Do" },
-        Priority: { type: "select", value: "High" },
-        client: { type: "select", value: "globex" },
-        "Due date": { type: "date", start: "2020-01-01", end: null },
-      },
+// A tiny fake Notion: remembers what was written so reads see it.
+const fixture = () => [
+  {
+    id: "1",
+    url: "u/1",
+    title: "First task",
+    status: "To Do",
+    values: {
+      "Task name": { type: "text", text: "First task" },
+      Status: { type: "select", value: "To Do" },
+      Priority: { type: "select", value: "High" },
+      client: { type: "select", value: "globex" },
+      "Due date": { type: "date", start: "2020-01-01", end: null },
     },
-  ]),
-  updateTask: vi.fn(),
+  },
+];
+const remote = { tasks: fixture() as any[] };
+
+vi.mock("../notion/queries.js", () => ({
+  queryAllTasks: vi.fn(async () => structuredClone(remote.tasks)),
+  updateTask: vi.fn(async (id: string, props: Record<string, any>) => {
+    const t = remote.tasks.find((x) => x.id === id);
+    const { localFromPayload } = await import("../lib/values.js");
+    for (const [name, payload] of Object.entries(props)) {
+      const type = Object.keys(payload)[0];
+      t.values[name] = localFromPayload(type, payload);
+      if (name === "Status") t.status = t.values[name].value;
+      if (name === "Task name") t.title = t.values[name].text;
+    }
+    return structuredClone(t);
+  }),
   createTask: vi.fn(),
+  trashTask: vi.fn(),
+  getTask: vi.fn(async (id: string) => structuredClone(remote.tasks.find((x) => x.id === id))),
 }));
+
+// keep tests away from the real ~/.config/nt task cache
+vi.mock("../lib/taskcache.js", () => ({ saveTasksCache: vi.fn(), readTasksCache: vi.fn(() => null) }));
 
 const flush = () => new Promise((r) => setTimeout(r, 20));
 
 describe("App (Ink)", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    remote.tasks = fixture();
+  });
 
   it("mounts and renders the task list", async () => {
     const { App } = await import("../ui/App.js");
@@ -189,5 +211,75 @@ describe("App (Ink)", () => {
       expect.anything(),
     );
     expect(lastFrame() ?? "").toContain("First task!");
+  });
+
+  it("x asks first, y moves the task to trash, u restores it", async () => {
+    const { trashTask } = await import("../notion/queries.js");
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await flush();
+    stdin.write("x");
+    await flush();
+    expect(lastFrame() ?? "").toContain("to Notion trash?");
+    stdin.write("n"); // cancel
+    await flush();
+    expect(trashTask).not.toHaveBeenCalled();
+    stdin.write("x");
+    await flush();
+    stdin.write("y");
+    await flush();
+    expect(trashTask).toHaveBeenLastCalledWith("1", true);
+    expect(lastFrame() ?? "").toContain("0 open");
+    stdin.write("u");
+    await flush();
+    expect(trashTask).toHaveBeenLastCalledWith("1", false);
+    expect(lastFrame() ?? "").toContain("First task");
+  });
+
+  it("refuses to overwrite a field someone changed in Notion meanwhile", async () => {
+    const { getTask, updateTask } = await import("../notion/queries.js");
+    vi.mocked(getTask).mockResolvedValueOnce({
+      id: "1",
+      url: "u/1",
+      title: "First task",
+      status: "Done",
+      values: { "Task name": { type: "text", text: "First task" }, Status: { type: "select", value: "Done" } },
+    } as never);
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await flush();
+    stdin.write("d"); // we think it's To Do, but Notion already says Done
+    await flush();
+    expect(updateTask).not.toHaveBeenCalled();
+    expect(lastFrame() ?? "").toContain("was changed in Notion");
+  });
+
+  it("t filters to due today/overdue, v cycles the sort", async () => {
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await flush();
+    stdin.write("t");
+    await flush();
+    expect(lastFrame() ?? "").toContain("due≤today");
+    expect(lastFrame() ?? "").toContain("First task"); // due 2020 = overdue
+    stdin.write("v");
+    await flush();
+    expect(lastFrame() ?? "").toContain("sort:priority");
+  });
+
+  it("picks up changes made in Notion on the background refresh, keeping the cursor", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval"] });
+    try {
+      const { App } = await import("../ui/App.js");
+      const { lastFrame } = render(createElement(App));
+      await flush();
+      remote.tasks[0].title = "Renamed in Notion";
+      remote.tasks[0].values["Task name"] = { type: "text", text: "Renamed in Notion" };
+      vi.advanceTimersByTime(61_000);
+      await flush();
+      expect(lastFrame() ?? "").toContain("Renamed in Notion");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

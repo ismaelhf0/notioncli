@@ -17,6 +17,7 @@ interface Props {
   onStatus: (status: "Done" | "In progress") => void;
   onUndo: () => void;
   onHelp: () => void;
+  onTrash: () => void;
   onQuit: () => void;
   /** True while another overlay (help) owns the keyboard. */
   paused?: boolean;
@@ -39,7 +40,7 @@ const PLACEHOLDER: Partial<Record<PropSchema["type"], string>> = {
  * current value. Read-only fields (formulas, timestamps, people) are shown
  * but skipped by the cursor.
  */
-export function TaskDetail({ task, schema, onSave, onBack, onOpen, onStatus, onUndo, onHelp, onQuit, paused }: Props) {
+export function TaskDetail({ task, schema, onSave, onBack, onOpen, onStatus, onUndo, onHelp, onTrash, onQuit, paused }: Props) {
   // title first, then every property in schema order
   const fields = useMemo(() => {
     const title = schema.props.find((p) => p.name === schema.titleProp);
@@ -82,6 +83,7 @@ export function TaskDetail({ task, schema, onSave, onBack, onOpen, onStatus, onU
       else if (input === "s") onStatus("In progress");
       else if (input === "u") onUndo();
       else if (input === "?") onHelp();
+      else if (input === "x") onTrash();
       else if (input === "q") onQuit();
     },
     { isActive: !editing && !paused },
@@ -175,7 +177,7 @@ export function TaskDetail({ task, schema, onSave, onBack, onOpen, onStatus, onU
         <Text {...muted} wrap="truncate-end">
           {editing === "text"
             ? "enter save · esc cancel"
-            : "↑↓ field · enter/e edit · esc back · d done · s start · u undo · o open in Notion · ? help"}
+            : "↑↓ field · enter/e edit · esc back · d done · s start · u undo · x trash · o open in Notion · ? help"}
         </Text>
       </Box>
     </Box>

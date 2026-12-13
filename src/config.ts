@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { keyringClear, keyringLookup, keyringStore } from "./lib/keyring.js";
 
 export const NOTION_VERSION = "2025-09-03";
 
@@ -18,12 +19,15 @@ export function configDir(): string {
 
 export const schemaCachePath = () => path.join(configDir(), "schema.json");
 export const lastListPath = () => path.join(configDir(), "last.json");
+export const tasksCachePath = () => path.join(configDir(), "tasks.json");
 
 export const credentialsPath = () => path.join(configDir(), "credentials.json");
 
 export interface Credentials {
   token?: string;
   dataSourceId?: string;
+  /** "keyring" when the token lives in the desktop keyring, not this file. */
+  tokenIn?: "keyring";
 }
 
 /** Read saved credentials (written by the setup screen). Never throws. */
@@ -31,6 +35,7 @@ export function readCredentials(): Credentials {
   try {
     const raw = JSON.parse(fs.readFileSync(credentialsPath(), "utf8")) as Credentials;
     return {
+      tokenIn: raw.tokenIn === "keyring" ? "keyring" : undefined,
       token: typeof raw.token === "string" && raw.token.trim() ? raw.token.trim() : undefined,
       dataSourceId:
         typeof raw.dataSourceId === "string" && raw.dataSourceId.trim()
@@ -57,13 +62,43 @@ export function writePrivateFile(file: string, data: string): void {
   fs.renameSync(tmp, file);
 }
 
-/** Save credentials to ~/.config/nt/credentials.json, readable by the owner only. */
-export function saveCredentials(creds: Credentials): void {
-  writePrivateFile(credentialsPath(), JSON.stringify(creds, null, 2) + "\n");
+/**
+ * Save credentials. The token goes to the desktop keyring when one is
+ * available, otherwise into ~/.config/nt/credentials.json (owner-only).
+ * Returns where the token ended up.
+ */
+export function saveCredentials(creds: Credentials): "keyring" | "file" {
+  const { token, dataSourceId } = creds;
+  if (token && keyringStore(token)) {
+    writePrivateFile(credentialsPath(), JSON.stringify({ dataSourceId, tokenIn: "keyring" }, null, 2) + "\n");
+    return "keyring";
+  }
+  writePrivateFile(credentialsPath(), JSON.stringify({ token, dataSourceId }, null, 2) + "\n");
+  return "file";
+}
+
+/**
+ * Move a token saved in plain text (older nt versions) into the keyring.
+ * Returns true when it moved. Safe to call on every start.
+ */
+export function migrateTokenToKeyring(): boolean {
+  const c = readCredentials();
+  if (!c.token || c.tokenIn === "keyring") return false;
+  return saveCredentials({ token: c.token, dataSourceId: c.dataSourceId }) === "keyring";
 }
 
 /** Delete saved credentials. Returns true if a file was removed. */
 export function deleteCredentials(): boolean {
+  const hadKeyring = readCredentials().tokenIn === "keyring";
+  if (hadKeyring) keyringClear();
+  // cached task data is private too: remove it with the login
+  for (const f of ["schema.json", "last.json", "tasks.json"]) {
+    try {
+      fs.unlinkSync(path.join(configDir(), f));
+    } catch {
+      /* not there */
+    }
+  }
   try {
     fs.unlinkSync(credentialsPath());
     return true;
@@ -76,7 +111,9 @@ export function deleteCredentials(): boolean {
 export function getToken(): string | undefined {
   const t = process.env.NOTION_TOKEN;
   if (t && t.trim()) return t.trim();
-  return readCredentials().token;
+  const c = readCredentials();
+  if (c.token) return c.token;
+  return c.tokenIn === "keyring" ? keyringLookup() : undefined;
 }
 
 /** Data source id from NOTION_DATA_SOURCE_ID, else the saved credentials, else undefined. */

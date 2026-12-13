@@ -9,7 +9,7 @@ Node 20, TypeScript, ESM. Notion SDK `@notionhq/client` API `2025-09-03`
 - **Part 2** (Ink TUI) — done.
 - **Mods done:** fullscreen (alt-screen + OSC), dropdown pickers + inline list
   edit, green-phosphor CRT theme, Track-B ANSI animations, kanban board.
-- 75 tests pass. `npm run typecheck`, `npm test`, `npm run build` all clean.
+- 90 tests pass. `npm run typecheck`, `npm test`, `npm run build` all clean.
 
 ## How the user works (important)
 - Likes **omarchy / retro CLI** aesthetic. Approves direction before big builds;
@@ -81,12 +81,13 @@ src/
 ## Commands (CLI)
 `nt ls` (filters: `-c -s -p -t -d` + any `--slug`, `-q`, `--today`, `-a`, `--json`,
 `--cols`), `nt show <#|id>`, `nt add "name" [-c -p -s -t -d --desc --set "Prop=val"]`,
-`nt start/done/status <#>`, `nt refresh`. `nt` no-args → TUI.
+`nt start/done/status <#>`, `nt trash <#> [--yes]`, `nt refresh`, `nt login`,
+`nt logout`. `nt` no-args → TUI.
 
 ## TUI keys
 `?` help everywhere. List: ↑↓ move · enter task view · ←→+enter inline pick
-(Status/Priority/client) · d done · s start · u undo · c client picker · / search
-(esc clears) · a add · b board · o open · r reload · q.
+(Status/Priority/client) · d done · s start · u undo · x trash · t today · v sort ·
+c client picker · / search (esc clears) · a add · b board · o open · r reload · q.
 Task view (`TaskDetail`, owns its keys): ↑↓ field · enter/e edit (option → picker,
 else TextInput; empty clears) · esc back.
 Board: ←→ column · ↑↓ card · Shift+←→ or `<`/`>` move card · enter task view · b list.
@@ -106,6 +107,28 @@ Only the `›` arrow blinks (user asked: not the whole title).
   workspace has a real client option named "all".
 - Help is two columns so it fits 24 rows (Ink squashes overflowing boxes and lines overlap).
 - Titles trimmed; date-times shown local `YYYY-MM-DD HH:mm`.
+
+## Phase 3 (2026-12-13)
+- **Keyring** (`lib/keyring.ts`, secret-tool): token stored under
+  service=nt-notioncli account=notion-token; credentials.json then has
+  `tokenIn: "keyring"` and no token. Plain-text tokens migrate on every CLI start
+  (`migrateTokenToKeyring`). `secret-tool` has NO `--version` (no-args → usage,
+  exit 2): availability = "spawns at all". Tests set NT_NO_KEYRING=1 (vitest.config)
+  and use a fake secret-tool on PATH — never the real keyring.
+- **Offline**: `NtError(code "offline")`; `lib/taskcache.ts` saves tasks.json after
+  every successful load; TUI + `nt ls` fall back to it read-only (`offlineSince`).
+- **Auto-refresh**: quiet `load(false, true)` every NT_REFRESH s (default 60, min 15,
+  0 off); skipped while writes pending or a form/picker/overlay is open. Cursor
+  follows the task id across refreshes/re-sorts.
+- **Conflict check**: applyChange re-reads the page (getTask) inside the write
+  queue; if that field differs from what we showed (`sameValue`), no write, view
+  updated, error explains.
+- **Trash**: `x` (confirm y) → pages.update in_trash; undo entry kind "trash".
+  CLI `nt trash <ref> [--yes]` (refuses without --yes when not a TTY).
+- **Sort/Today**: `v` cycles SORT_MODES (`sortTasks` in filters.ts), `t` toggles
+  spec.today. Header is flat sibling <Text>s: nested truncating Text gets
+  mis-measured by Ink and wraps or cuts early.
+- UI tests use a stateful fake Notion (`remote.tasks`) so conflict checks see writes.
 
 ## Phase 1 hardening (2026-12-13)
 - **Undo**: `u` in list/board/detail reverts the last inline edit (stack of 50,
@@ -138,7 +161,5 @@ Only the `›` arrow blinks (user asked: not the whole title).
 - The user's long-ago "also make some kind of…" turned out to be the kanban
   board — now done. Nothing else pending unless they raise it.
 - Is a git repo (cloned from github.com/ismaelhf0/notioncli). No commits made yet.
-- Phase 1 committed (f3f571e, branch `hardening`). Phase 2 done, not committed yet.
-- Phase 3 pending go-ahead: auto-refresh + conflict check, offline cache, keyring,
-  archive. Also from audit, not yet done: sort options / Today view, 2 untitled
-  tasks in the user's DB (data, not app).
+- Branch `hardening`: Phase 1 f3f571e, Phase 2 a066a37, Phase 3 done (not committed
+  yet). Not pushed. Remaining from audit: 2 untitled tasks in the user's DB (data).

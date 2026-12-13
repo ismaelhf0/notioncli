@@ -11,6 +11,8 @@ import { cmdShow } from "./commands/show.js";
 import { cmdAdd } from "./commands/add.js";
 import { cmdStart, cmdDone, cmdStatus } from "./commands/mutate.js";
 import { cmdRefresh } from "./commands/refresh.js";
+import { cmdTrash } from "./commands/trash.js";
+import { migrateTokenToKeyring } from "./config.js";
 
 // When no schema cache exists yet, offer the documented known flags so the
 // very first run still filters. After the first fetch, flags come from schema.
@@ -43,6 +45,12 @@ async function run(fn: () => Promise<void>): Promise<void> {
 }
 
 function main(): void {
+  // Older versions kept the token in a plain file: move it to the keyring.
+  try {
+    if (migrateTokenToKeyring()) console.error("nt: moved your Notion token into the system keyring.");
+  } catch {
+    /* keep using the file */
+  }
   const program = new Command();
   program
     .name("nt")
@@ -116,6 +124,13 @@ function main(): void {
       }),
     );
 
+  // nt trash <ref>
+  program
+    .command("trash <ref>")
+    .description("move a task to Notion's trash (restorable in Notion for 30 days)")
+    .option("-y, --yes", "don't ask for confirmation")
+    .action((ref, opts) => run(() => cmdTrash(ref, opts)));
+
   // nt logout — forget the saved token and database
   program
     .command("logout")
@@ -124,7 +139,11 @@ function main(): void {
       run(async () => {
         const { deleteCredentials, credentialsPath } = await import("./config.js");
         const removed = deleteCredentials();
-        console.log(removed ? `Removed ${credentialsPath()}` : "No saved credentials.");
+        console.log(
+          removed
+            ? `Logged out: removed ${credentialsPath()}, the keyring entry and cached task data.`
+            : "No saved credentials.",
+        );
         if (process.env.NOTION_TOKEN || process.env.NOTION_DATA_SOURCE_ID) {
           console.log("Note: NOTION_TOKEN / NOTION_DATA_SOURCE_ID are still set in your environment.");
         }
