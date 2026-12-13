@@ -42,7 +42,7 @@ export function TaskDetail({ task, schema }: Props) {
         </Text>
       </Box>
       <Box marginTop={1}>
-        <Text {...muted}>enter/esc back · o open · s start · d done</Text>
+        <Text {...muted}>enter/esc back · o open · s start · d done · u undo</Text>
       </Box>
     </Box>
   );

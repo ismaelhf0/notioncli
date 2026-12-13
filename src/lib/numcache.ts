@@ -1,6 +1,5 @@
 import fs from "node:fs";
-import fsp from "node:fs/promises";
-import { configDir, getDataSourceId, lastListPath } from "../config.js";
+import { getDataSourceId, lastListPath, writePrivateFile } from "../config.js";
 
 export interface ListEntry {
   num: number;
@@ -15,13 +14,12 @@ interface LastList {
 }
 
 export async function saveLastList(entries: ListEntry[]): Promise<void> {
-  await fsp.mkdir(configDir(), { recursive: true });
   const payload: LastList = {
     dataSourceId: getDataSourceId(),
     savedAt: Date.now(),
     entries,
   };
-  await fsp.writeFile(lastListPath(), JSON.stringify(payload, null, 2), "utf8");
+  writePrivateFile(lastListPath(), JSON.stringify(payload, null, 2));
 }
 
 function readLastList(): LastList | null {

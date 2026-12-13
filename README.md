@@ -22,7 +22,13 @@ Two ways to use it: scriptable subcommands, and a full-screen interactive UI
 Open the Tasks Tracker database in Notion → **•••** (top-right) →
 **Connections** → add your integration. Without this you'll get a 404.
 
-### 3. Export the token
+### 3. Enter the token
+Run `nt` (or `nt login` any time later). If no credentials are found, a setup
+screen asks for the token and the database link, checks them with Notion, and
+saves them to `~/.config/nt/credentials.json` (owner-only, mode 600). You can
+paste the database URL; `nt` finds its data source id for you.
+
+Or use environment variables instead (they take priority over the saved file):
 ```bash
 export NOTION_TOKEN=secret_xxxxxxxx
 # the data source id of your Tasks Tracker database (required):

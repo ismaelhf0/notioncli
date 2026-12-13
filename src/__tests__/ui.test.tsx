@@ -89,4 +89,44 @@ describe("App (Ink)", () => {
     expect(frame).toContain("Done");
     expect(frame).toContain("list"); // footer hint for board mode
   });
+
+  it("d marks done, u puts the previous status back in Notion", async () => {
+    const { updateTask } = await import("../notion/queries.js");
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await flush();
+    stdin.write("d");
+    await flush();
+    expect(updateTask).toHaveBeenLastCalledWith("1", { Status: { status: { name: "Done" } } }, expect.anything());
+    expect(lastFrame() ?? "").toContain("u undo");
+    stdin.write("u");
+    await flush();
+    expect(updateTask).toHaveBeenLastCalledWith("1", { Status: { status: { name: "To Do" } } }, expect.anything());
+    expect(lastFrame() ?? "").toContain("First task");
+    expect(lastFrame() ?? "").toContain("undone");
+  });
+
+  it("a failed save puts back only that task's field", async () => {
+    const { updateTask } = await import("../notion/queries.js");
+    vi.mocked(updateTask).mockRejectedValueOnce(new Error("boom"));
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await flush();
+    stdin.write("d");
+    await flush();
+    const frame = lastFrame() ?? "";
+    expect(frame).toContain("Not saved");
+    expect(frame).toContain("First task"); // back in the open list
+  });
+
+  it("u with nothing to undo says so and writes nothing", async () => {
+    const { updateTask } = await import("../notion/queries.js");
+    const { App } = await import("../ui/App.js");
+    const { stdin, lastFrame } = render(createElement(App));
+    await flush();
+    stdin.write("u");
+    await flush();
+    expect(updateTask).not.toHaveBeenCalled();
+    expect(lastFrame() ?? "").toContain("nothing to undo");
+  });
 });

@@ -1,4 +1,4 @@
-import { Client, APIErrorCode, ClientErrorCode, isNotionClientError } from "@notionhq/client";
+import { Client, APIErrorCode, ClientErrorCode, LogLevel, isNotionClientError } from "@notionhq/client";
 import { NOTION_VERSION, getToken } from "../config.js";
 
 export class NtError extends Error {
@@ -10,25 +10,83 @@ export class NtError extends Error {
 
 let cached: Client | null = null;
 
+/** Forget the cached client so the next call picks up newly saved credentials. */
+export function resetClient(): void {
+  cached = null;
+}
+
 export function getClient(): Client {
   if (cached) return cached;
   const token = getToken();
   if (!token) {
     throw new NtError(
       "NOTION_TOKEN is not set.\n" +
-        "Create an internal integration at https://www.notion.so/my-integrations,\n" +
-        "copy its token, then: export NOTION_TOKEN=secret_xxx",
+        "Run `nt login` to enter it (saved to ~/.config/nt/credentials.json),\n" +
+        "or: export NOTION_TOKEN=secret_xxx",
     );
   }
-  cached = new Client({ auth: token, notionVersion: NOTION_VERSION });
+  cached = makeClient(token);
   return cached;
+}
+
+/**
+ * The SDK logs every failed request to stderr ("@notionhq/client warn: …")
+ * before nt can show its own message. Keep it silent unless NT_DEBUG is set.
+ */
+export function makeClient(token: string): Client {
+  const debug = Boolean(process.env.NT_DEBUG);
+  return new Client({
+    auth: token,
+    notionVersion: NOTION_VERSION,
+    logLevel: debug ? LogLevel.DEBUG : LogLevel.ERROR,
+    logger: debug ? undefined : () => {},
+  });
+}
+
+const NETWORK_CODES = new Set([
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+
+/** True for "couldn't reach Notion at all" errors (fetch failed, DNS, refused…). */
+export function isNetworkError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const cause = (err as { cause?: { code?: string } }).cause;
+  if (cause?.code && NETWORK_CODES.has(cause.code)) return true;
+  const code = (err as { code?: string }).code;
+  if (code && NETWORK_CODES.has(code)) return true;
+  return err.name === "TypeError" && /fetch failed/i.test(err.message);
+}
+
+export const OFFLINE_MESSAGE = "Can't reach Notion. Check your internet connection and try again.";
+
+export interface NotionCallOpts {
+  /**
+   * Safe to send twice? Reads and "set field to X" updates are; creating a
+   * page is not: if a create times out it may still have gone through, and
+   * retrying would make a duplicate task. Non-idempotent calls only retry on
+   * 429 (Notion guarantees a rate-limited request was not processed).
+   */
+  idempotent?: boolean;
 }
 
 /**
  * Run a Notion API call with retry/backoff on rate limits (429) and transient
  * errors. Maps common failures to friendly NtError messages.
  */
-export async function withNotion<T>(fn: () => Promise<T>, _label = "Notion request"): Promise<T> {
+export async function withNotion<T>(
+  fn: () => Promise<T>,
+  _label = "Notion request",
+  opts: NotionCallOpts = {},
+): Promise<T> {
+  const idempotent = opts.idempotent ?? true;
   const maxAttempts = 5;
   let attempt = 0;
   // eslint-disable-next-line no-constant-condition
@@ -44,8 +102,9 @@ export async function withNotion<T>(fn: () => Promise<T>, _label = "Notion reque
           await sleep(retryAfter ?? backoff(attempt));
           continue;
         }
-        // Transient service/network issues: back off and retry.
+        // Transient service issues: back off and retry (only when safe to repeat).
         if (
+          idempotent &&
           (err.code === ClientErrorCode.RequestTimeout ||
             err.code === APIErrorCode.ServiceUnavailable ||
             err.code === APIErrorCode.InternalServerError) &&
@@ -54,24 +113,41 @@ export async function withNotion<T>(fn: () => Promise<T>, _label = "Notion reque
           await sleep(backoff(attempt));
           continue;
         }
+        if (err.code === ClientErrorCode.RequestTimeout) {
+          throw new NtError(
+            idempotent
+              ? "Notion took too long to answer. Try again."
+              : "Notion took too long to answer. The change may or may not have been saved: press r (or run `nt ls`) to check before retrying.",
+          );
+        }
         throw mapNotionError(err);
+      }
+      if (isNetworkError(err)) {
+        // Connection never established: nothing reached Notion, but stay
+        // conservative for creates anyway.
+        if (idempotent && attempt < 3) {
+          await sleep(backoff(attempt));
+          continue;
+        }
+        throw new NtError(OFFLINE_MESSAGE);
       }
       throw err;
     }
   }
 }
 
-function mapNotionError(err: { code: string; message: string }): NtError {
+export function mapNotionError(err: { code: string; message: string }): NtError {
   switch (err.code) {
     case APIErrorCode.Unauthorized:
       return new NtError(
-        "Notion rejected the token (401). Check NOTION_TOKEN is a valid internal integration secret.",
+        "Notion rejected the token (401). Run `nt login` to enter a new one" +
+          (process.env.NOTION_TOKEN ? " (NOTION_TOKEN is set in your environment and overrides the saved token)." : "."),
       );
     case APIErrorCode.ObjectNotFound:
       return new NtError(
         "Not found (404). The integration is likely not connected to this database.\n" +
           "In Notion: open the database → ••• menu → Connections → add your integration.\n" +
-          "Also verify NOTION_DATA_SOURCE_ID is correct.",
+          "Or the database id is wrong: run `nt login` to set it again.",
       );
     case APIErrorCode.RateLimited:
       return new NtError("Rate limited by Notion (429) and retries were exhausted. Try again shortly.");

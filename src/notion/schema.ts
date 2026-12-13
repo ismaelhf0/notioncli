@@ -1,9 +1,15 @@
 import fs from "node:fs";
-import fsp from "node:fs/promises";
 import path from "node:path";
 import { getClient, withNotion } from "./client.js";
 import { PropSchema, PropType, Schema, OPTION_TYPES } from "./types.js";
-import { SCHEMA_TTL_MS, configDir, getDataSourceId, schemaCachePath } from "../config.js";
+import {
+  SCHEMA_TTL_MS,
+  configDir,
+  getDataSourceId,
+  sanitizeText,
+  schemaCachePath,
+  writePrivateFile,
+} from "../config.js";
 
 type RawProp = {
   type: string;
@@ -17,12 +23,15 @@ export function parseSchema(dataSourceId: string, properties: Record<string, Raw
   let titleProp = "Task name";
   let statusProp: string | undefined;
 
-  for (const [name, raw] of Object.entries(properties)) {
+  for (const [rawName, raw] of Object.entries(properties)) {
+    const name = rawName; // exact: property names are API keys
     const type = raw.type as PropType;
     const p: PropSchema = { name, type };
     if (OPTION_TYPES.includes(type)) {
       const bag = (raw as Record<string, { options?: { id: string; name: string; color?: string }[] }>)[type];
-      p.options = (bag?.options ?? []).map((o) => ({ id: o.id, name: o.name, color: o.color }));
+      // Option names are written back to Notion by name, so keep them exact
+      // unless they contain control characters (which Notion would never need).
+      p.options = (bag?.options ?? []).map((o) => ({ id: o.id, name: sanitizeText(o.name), color: o.color }));
     }
     if (type === "title") titleProp = name;
     if (type === "status") statusProp = name;
@@ -54,8 +63,7 @@ function readCache(): Schema | null {
 }
 
 async function writeCache(schema: Schema): Promise<void> {
-  await fsp.mkdir(configDir(), { recursive: true });
-  await fsp.writeFile(schemaCachePath(), JSON.stringify(schema, null, 2), "utf8");
+  writePrivateFile(schemaCachePath(), JSON.stringify(schema, null, 2));
 }
 
 /**

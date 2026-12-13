@@ -1,4 +1,4 @@
-import { DONE_STATUSES } from "../config.js";
+import { DONE_STATUSES, sanitizeText } from "../config.js";
 import { PropValue, Schema, Task } from "./types.js";
 
 type RichText = { plain_text?: string }[];
@@ -21,8 +21,29 @@ function richToText(rt: RichText | undefined): string {
   return rt.map((r) => r.plain_text ?? "").join("");
 }
 
-/** Normalize one Notion property value into our PropValue union. */
+/** Normalize one Notion property value into our PropValue union, with control characters stripped. */
 export function mapPropValue(raw: any): PropValue {
+  return cleanValue(mapRawValue(raw));
+}
+
+function cleanValue(v: PropValue): PropValue {
+  switch (v.type) {
+    case "text":
+    case "other":
+      return { ...v, text: sanitizeText(v.text) };
+    case "select":
+    case "url":
+      return { ...v, value: v.value == null ? null : sanitizeText(v.value) };
+    case "multi_select":
+      return { ...v, values: v.values.map(sanitizeText) };
+    case "people":
+      return { ...v, names: v.names.map(sanitizeText) };
+    default:
+      return v;
+  }
+}
+
+function mapRawValue(raw: any): PropValue {
   if (!raw || typeof raw !== "object") return { type: "other", text: "" };
   switch (raw.type) {
     case "title":

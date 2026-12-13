@@ -105,6 +105,32 @@ function main(): void {
     .description("re-pull the database schema (new columns / options)")
     .action(() => run(() => cmdRefresh()));
 
+  // nt login — (re)enter the Notion token and database
+  program
+    .command("login")
+    .description("enter your Notion token and database (saved to ~/.config/nt/credentials.json)")
+    .action(() =>
+      run(async () => {
+        const { startUI } = await import("./ui/index.js");
+        await startUI({ forceSetup: true });
+      }),
+    );
+
+  // nt logout — forget the saved token and database
+  program
+    .command("logout")
+    .description("delete the saved Notion token and database")
+    .action(() =>
+      run(async () => {
+        const { deleteCredentials, credentialsPath } = await import("./config.js");
+        const removed = deleteCredentials();
+        console.log(removed ? `Removed ${credentialsPath()}` : "No saved credentials.");
+        if (process.env.NOTION_TOKEN || process.env.NOTION_DATA_SOURCE_ID) {
+          console.log("Note: NOTION_TOKEN / NOTION_DATA_SOURCE_ID are still set in your environment.");
+        }
+      }),
+    );
+
   // nt with no args -> interactive Ink UI (plain list when not a TTY)
   program.action(() =>
     run(async () => {

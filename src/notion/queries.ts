@@ -47,6 +47,7 @@ export async function createTask(
         properties: properties as any,
       }),
     "create page",
+    { idempotent: false },
   );
   return mapPage(page, schema);
 }

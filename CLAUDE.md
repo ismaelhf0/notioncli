@@ -9,7 +9,7 @@ Node 20, TypeScript, ESM. Notion SDK `@notionhq/client` API `2025-09-03`
 - **Part 2** (Ink TUI) — done.
 - **Mods done:** fullscreen (alt-screen + OSC), dropdown pickers + inline list
   edit, green-phosphor CRT theme, Track-B ANSI animations, kanban board.
-- 40 tests pass. `npm run typecheck`, `npm test`, `npm run build` all clean.
+- 63 tests pass. `npm run typecheck`, `npm test`, `npm run build` all clean.
 
 ## How the user works (important)
 - Likes **omarchy / retro CLI** aesthetic. Approves direction before big builds;
@@ -35,6 +35,10 @@ Node 20, TypeScript, ESM. Notion SDK `@notionhq/client` API `2025-09-03`
 - `NOTION_TOKEN` — required secret. Never log/hardcode/commit it. (A dev token
   was once pasted in chat — treat any such token as compromised and rotate it.)
 - `NOTION_DATA_SOURCE_ID` — required (no hardcoded default; scrubbed for public repo).
+- Both can instead come from `~/.config/nt/credentials.json` (mode 600), written
+  by the setup screen (`ui/Setup.tsx`). Env vars win over the file. `nt` with no
+  creds shows setup first; `nt login` re-runs it and exits. Setup accepts a
+  database URL/id and resolves it to the first data source.
 - `NT_THEME` = green (default) | amber | blue | color.
 - `NT_FX` = (unset/on/all) | off/none | comma list of `boot,afterglow,blink,flicker`.
 - Cache in `~/.config/nt/`: `schema.json` (10min TTL), `last.json` (ls numbering).
@@ -85,6 +89,22 @@ List: ↑↓ move · ←→ pick editable column (Status/Priority/client) · ent
 Board: ←→ column · ↑↓ card · Shift+←→ or `<`/`>` move card · enter detail · b list.
 Only the `›` arrow blinks (user asked: not the whole title).
 
+## Phase 1 hardening (2026-12-13)
+- **Undo**: `u` in list/board/detail reverts the last inline edit (stack of 50,
+  `useTasks.undo`). d/s on a task already in that status is a no-op.
+- **Writes are serialized** (`enqueue` in useTasks) and a failed write rolls back
+  only that task's field, never the whole list. Callbacks read `stateRef`.
+- **No duplicate creates**: `withNotion(fn, label, { idempotent: false })` for
+  `pages.create` — never retried on timeout/5xx/network, only on 429.
+- **Offline** → `OFFLINE_MESSAGE` (NtError). SDK logger silenced unless `NT_DEBUG=1`.
+- **Sanitize**: all Notion text goes through `sanitizeText` in `mapPropValue`
+  (strips control chars → no ESC/OSC injection from task titles).
+- **Private files**: everything in ~/.config/nt written via `writePrivateFile`
+  (dir 700, file 600, atomic temp+rename).
+- **Key bursts**: `ui/keys.ts` proxies stdin so Ink gets one key per read
+  (Ink 5 otherwise drops all but the first key in a chunk).
+- Terminal colors restored on SIGTERM/SIGHUP/crash too. `nt logout` added.
+
 ## GOTCHAS (bugs already hit — don't reintroduce)
 - `coerceToProperty` MUST return `{ [prop.name]: payload }`, NOT the bare
   `{ select: {...} }`. Bare form caused `status is not a property that exists`.
@@ -99,4 +119,6 @@ Only the `›` arrow blinks (user asked: not the whole title).
 ## Open thread
 - The user's long-ago "also make some kind of…" turned out to be the kanban
   board — now done. Nothing else pending unless they raise it.
-- Not a git repo. No commits made (user hasn't asked).
+- Is a git repo (cloned from github.com/ismaelhf0/notioncli). No commits made yet.
+- Phase 2 (UX) and Phase 3 (auto-refresh, offline cache, keyring, archive) from the
+  audit are pending the user's go-ahead.

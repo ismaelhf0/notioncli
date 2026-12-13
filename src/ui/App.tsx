@@ -165,6 +165,8 @@ export function App() {
         if (current) void store.mutateStatus(current.id, "Done");
       } else if (input === "s") {
         if (current) void store.mutateStatus(current.id, "In progress");
+      } else if (input === "u") {
+        void store.undo();
       } else if (input === "c") {
         setClientIdx((i) => (i + 1) % Math.max(1, clientOptions.length));
       } else if (input === "/") {
@@ -195,6 +197,7 @@ export function App() {
       else if (input === "o" && detailTask) openInBrowser(detailTask.url);
       else if (input === "d" && detailTask) void store.mutateStatus(detailTask.id, "Done");
       else if (input === "s" && detailTask) void store.mutateStatus(detailTask.id, "In progress");
+      else if (input === "u") void store.undo();
       else if (input === "q") exit();
     },
     { isActive: mode === "detail" },
@@ -241,7 +244,8 @@ export function App() {
           setDetailId(t.id);
           setMode("detail");
         }
-      } else if (input === "b" || key.tab || key.escape) setMode("list");
+      } else if (input === "u") void store.undo();
+      else if (input === "b" || key.tab || key.escape) setMode("list");
       else if (input === "c") setClientIdx((i) => (i + 1) % Math.max(1, clientOptions.length));
       else if (input === "/") {
         store.setError(null);
@@ -399,13 +403,13 @@ export function App() {
         ) : mode === "list" ? (
           activeProp ? (
             <Text {...muted}>
-              ←→ column (<Text {...base} color={ACCENT}>{activeProp}</Text>) · enter edit · esc cancel · d done · s start · q quit
+              ←→ column (<Text {...base} color={ACCENT}>{activeProp}</Text>) · enter edit · esc cancel · d done · s start · u undo · q quit
             </Text>
           ) : (
-            <Text {...muted}>↑↓ move · ←→ edit column · enter details · d done · s start · b board · c client · / search · a add · o open · r refresh · q quit</Text>
+            <Text {...muted}>↑↓ move · ←→ edit column · enter details · d done · s start · u undo · b board · c client · / search · a add · o open · r refresh · q quit</Text>
           )
         ) : mode === "board" ? (
-          <Text {...muted}>←→ column · ↑↓ card · shift+←→ (or {"<>"}) move card · enter details · b list · c client · a add · q quit</Text>
+          <Text {...muted}>←→ column · ↑↓ card · shift+←→ (or {"<>"}) move card · u undo · enter details · b list · c client · a add · q quit</Text>
         ) : (
           <Text {...muted}> </Text>
         )}
