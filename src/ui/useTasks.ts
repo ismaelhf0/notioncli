@@ -5,7 +5,7 @@ import { getSchema } from "../notion/schema.js";
 import { queryAllTasks, updateTask } from "../notion/queries.js";
 import { applyFilters, sortByDue, FilterSpec } from "../lib/filters.js";
 import { resolveStatusName, statusPayload } from "../commands/context.js";
-import { coerceToProperty } from "../lib/coerce.js";
+import { buildPayload, localFromPayload, restorePayload } from "../lib/values.js";
 import { PropValue } from "../notion/types.js";
 import { propValueToString } from "../lib/display.js";
 
@@ -112,7 +112,8 @@ export function useTasks() {
         const values = { ...t.values };
         if (v === undefined) delete values[propName];
         else values[propName] = v;
-        return { ...t, values, status: isStatus ? status : t.status };
+        const title = propName === schema.titleProp && v?.type === "text" ? v.text.trim() || "(untitled)" : t.title;
+        return { ...t, values, title, status: isStatus ? status : t.status };
       };
       const newStatus = isStatus && local.type === "select" ? local.value : prevStatus;
       setState((s) => ({
@@ -168,8 +169,8 @@ export function useTasks() {
   );
 
   /**
-   * Set any option property (select/status/multi_select) on a task.
-   * `rawValue` is comma-joined for multi_select.
+   * Set any writable property on a task from what the user typed or picked
+   * (comma-joined for multi_select). An empty value clears the field.
    */
   const mutateProp = useCallback(
     async (taskId: string, propName: string, rawValue: string) => {
@@ -179,7 +180,7 @@ export function useTasks() {
       if (!prop) return;
       let property: Record<string, unknown>;
       try {
-        property = coerceToProperty(prop, rawValue);
+        property = { [propName]: buildPayload(prop, rawValue) };
       } catch (err) {
         setState((s) => ({ ...s, error: err instanceof Error ? err.message : String(err) }));
         return;
@@ -257,31 +258,6 @@ interface UndoEntry {
 }
 
 const short = (title: string) => (title.length > 32 ? title.slice(0, 31) + "…" : title);
-
-/** Local PropValue matching a Notion payload built by coerceToProperty. */
-export function localFromPayload(type: string, payload: unknown): PropValue {
-  const p = payload as Record<string, any>;
-  if (type === "multi_select") {
-    return { type: "multi_select", values: (p.multi_select ?? []).map((o: { name: string }) => o.name) };
-  }
-  const opt = type === "status" ? p.status : p.select;
-  return { type: "select", value: opt?.name ?? null };
-}
-
-/** Notion payload that puts a property back to a previous value. */
-export function restorePayload(type: string, prev: PropValue | undefined): unknown | null {
-  if (!prev) return null;
-  if (type === "status") {
-    return prev.type === "select" && prev.value ? { status: { name: prev.value } } : null;
-  }
-  if (type === "select") {
-    return prev.type === "select" ? { select: prev.value ? { name: prev.value } : null } : null;
-  }
-  if (type === "multi_select") {
-    return prev.type === "multi_select" ? { multi_select: prev.values.map((name) => ({ name })) } : null;
-  }
-  return null;
-}
 
 function sameValue(a: PropValue | undefined, b: PropValue): boolean {
   return JSON.stringify(a ?? null) === JSON.stringify(b);

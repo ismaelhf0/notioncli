@@ -9,7 +9,7 @@ Node 20, TypeScript, ESM. Notion SDK `@notionhq/client` API `2025-09-03`
 - **Part 2** (Ink TUI) — done.
 - **Mods done:** fullscreen (alt-screen + OSC), dropdown pickers + inline list
   edit, green-phosphor CRT theme, Track-B ANSI animations, kanban board.
-- 63 tests pass. `npm run typecheck`, `npm test`, `npm run build` all clean.
+- 75 tests pass. `npm run typecheck`, `npm test`, `npm run build` all clean.
 
 ## How the user works (important)
 - Likes **omarchy / retro CLI** aesthetic. Approves direction before big builds;
@@ -84,10 +84,28 @@ src/
 `nt start/done/status <#>`, `nt refresh`. `nt` no-args → TUI.
 
 ## TUI keys
-List: ↑↓ move · ←→ pick editable column (Status/Priority/client) · enter edit-or-detail
-· d done · s start · b board · c client · / search · a add · o open · r refresh · q.
-Board: ←→ column · ↑↓ card · Shift+←→ or `<`/`>` move card · enter detail · b list.
+`?` help everywhere. List: ↑↓ move · enter task view · ←→+enter inline pick
+(Status/Priority/client) · d done · s start · u undo · c client picker · / search
+(esc clears) · a add · b board · o open · r reload · q.
+Task view (`TaskDetail`, owns its keys): ↑↓ field · enter/e edit (option → picker,
+else TextInput; empty clears) · esc back.
+Board: ←→ column · ↑↓ card · Shift+←→ or `<`/`>` move card · enter task view · b list.
 Only the `›` arrow blinks (user asked: not the whole title).
+
+## Phase 2 UX (2026-12-13)
+- **Flicker fix**: full-screen roots use `height={rows - 1}`. If Ink output is
+  ≥ terminal rows it clears the whole terminal every frame (ink.js `outputHeight
+  >= rows`). Don't set height back to `rows`.
+- `lib/values.ts`: buildPayload (empty → clear), localFromPayload, restorePayload
+  (undo for every writable type), editText. `chunkText` (2000-char Notion limit)
+  lives in coerce.ts (values imports coerce, not the reverse).
+- `listLayout(width)` in TaskList: drops PRIO → CLIENT → DUE as width shrinks.
+- AddForm is schema-driven (`formFields`): every writable prop, client pre-filled.
+- OptionList: `maxVisible` scroll + `hint` (client picker counts).
+- No-filter label is `ALL_CLIENTS` ("· every client ·"), NOT "all": the user's
+  workspace has a real client option named "all".
+- Help is two columns so it fits 24 rows (Ink squashes overflowing boxes and lines overlap).
+- Titles trimmed; date-times shown local `YYYY-MM-DD HH:mm`.
 
 ## Phase 1 hardening (2026-12-13)
 - **Undo**: `u` in list/board/detail reverts the last inline edit (stack of 50,
@@ -120,5 +138,7 @@ Only the `›` arrow blinks (user asked: not the whole title).
 - The user's long-ago "also make some kind of…" turned out to be the kanban
   board — now done. Nothing else pending unless they raise it.
 - Is a git repo (cloned from github.com/ismaelhf0/notioncli). No commits made yet.
-- Phase 2 (UX) and Phase 3 (auto-refresh, offline cache, keyring, archive) from the
-  audit are pending the user's go-ahead.
+- Phase 1 committed (f3f571e, branch `hardening`). Phase 2 done, not committed yet.
+- Phase 3 pending go-ahead: auto-refresh + conflict check, offline cache, keyring,
+  archive. Also from audit, not yet done: sort options / Today view, 2 untitled
+  tasks in the user's DB (data, not app).

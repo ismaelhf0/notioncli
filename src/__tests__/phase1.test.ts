@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { APIErrorCode, ClientErrorCode, APIResponseError, RequestTimeoutError } from "@notionhq/client";
 import { splitKeys } from "../ui/keys.js";
 import { sanitizeText, writePrivateFile } from "../config.js";
-import { localFromPayload, restorePayload } from "../ui/useTasks.js";
+import { localFromPayload, restorePayload } from "../lib/values.js";
 import { mapPropValue } from "../notion/mappers.js";
 import { withNotion, isNetworkError, NtError } from "../notion/client.js";
 

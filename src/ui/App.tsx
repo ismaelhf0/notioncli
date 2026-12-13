@@ -12,8 +12,95 @@ import { SPINNER_FRAMES, ACCENT, base, muted } from "./theme.js";
 import { fx } from "./fx.js";
 import { FilterSpec } from "../lib/filters.js";
 import { propValueToString } from "../lib/display.js";
+import { isDoneStatus } from "../notion/mappers.js";
+
+// Label for "no client filter". Not "all": a real client can be named that.
+const ALL_CLIENTS = "· every client ·";
 
 type Mode = "list" | "detail" | "add" | "search" | "board";
+
+const HELP: { title: string; keys: [string, string][] }[] = [
+  {
+    title: "List",
+    keys: [
+      ["↑↓ / j k", "move"],
+      ["enter", "open task (view + edit every field)"],
+      ["←→ then enter", "pick Status / Priority / client inline"],
+      ["d / s", "mark Done / In progress"],
+      ["u", "undo last change"],
+      ["a", "add a task"],
+      ["/", "search (esc clears)"],
+      ["c", "filter by client"],
+      ["b", "kanban board"],
+      ["o", "open in Notion"],
+      ["r", "reload from Notion"],
+      ["q", "quit"],
+    ],
+  },
+  {
+    title: "Task view",
+    keys: [
+      ["↑↓", "choose field"],
+      ["enter / e", "edit field (empty value clears it)"],
+      ["esc", "back to list"],
+    ],
+  },
+  {
+    title: "Board",
+    keys: [
+      ["←→ ↑↓", "move between columns / cards"],
+      ["shift+←→ or < >", "move card to next status"],
+      ["enter", "open task"],
+      ["b / esc", "back to list"],
+    ],
+  },
+];
+
+function HelpSection({ sec }: { sec: (typeof HELP)[number] }) {
+  return (
+    <Box flexDirection="column" marginBottom={1} flexShrink={0}>
+      <Text {...base} bold>
+        {sec.title}
+      </Text>
+      {sec.keys.map(([k, what]) => (
+        <Box key={k} flexShrink={0}>
+          <Box width={18} flexShrink={0}>
+            <Text {...base} color={ACCENT}>
+              {"  "}
+              {k}
+            </Text>
+          </Box>
+          <Text {...muted} wrap="truncate-end">
+            {what}
+          </Text>
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
+/** Key reference. Two columns so it fits a 24-row terminal. */
+function Help({ onClose }: { onClose: () => void }) {
+  useInput(() => onClose());
+  const [list, ...others] = HELP;
+  return (
+    <Box flexDirection="column" borderStyle="round" borderColor={ACCENT} paddingX={1} flexShrink={0}>
+      <Text {...base} bold color={ACCENT}>
+        ▓ keys <Text {...muted}>· any key to close</Text>
+      </Text>
+      <Box marginTop={1} flexDirection="row" flexWrap="wrap">
+        <Box flexDirection="column" width={58} flexShrink={0}>
+          <HelpSection sec={list} />
+        </Box>
+        <Box flexDirection="column" width={58} flexShrink={0}>
+          {others.map((sec) => (
+            <HelpSection key={sec.title} sec={sec} />
+          ))}
+        </Box>
+      </Box>
+    </Box>
+  );
+}
 
 /** Terminal size that updates on resize. */
 function useDimensions(): { cols: number; rows: number } {
@@ -61,6 +148,9 @@ export function App() {
   const [flicker, setFlicker] = useState(false);
   const [colSel, setColSel] = useState(0);
   const [cardSel, setCardSel] = useState(0);
+  const [help, setHelp] = useState(false);
+  const [clientPicking, setClientPicking] = useState(false);
+  const overlay = help || clientPicking;
 
   // blinking cursor on the selected row
   useEffect(() => {
@@ -125,8 +215,29 @@ export function App() {
       search: query || undefined,
       all: true,
     });
-    return buildColumns(statusNames, boardTasks);
+    // Done columns hold everything ever finished: show the latest first.
+    return buildColumns(statusNames, boardTasks).map((col) =>
+      isDoneStatus(col.name)
+        ? {
+            ...col,
+            cards: [...col.cards].sort((a, b) =>
+              (b.lastEditedTime ?? "").localeCompare(a.lastEditedTime ?? ""),
+            ),
+          }
+        : col,
+    );
   }, [store.all, store.schema, clientFilter, query]);
+
+  // open tasks per client, for the client picker
+  const clientCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    const open = visibleTasks(store.all, store.schema, { props: {}, search: query || undefined });
+    for (const t of open) {
+      const c = propValueToString(t.values["client"]);
+      if (c) counts.set(c, (counts.get(c) ?? 0) + 1);
+    }
+    return { counts, total: open.length };
+  }, [store.all, store.schema, query]);
 
   const [detailId, setDetailId] = useState<string | null>(null);
 
@@ -137,8 +248,8 @@ export function App() {
 
   const current = tasks[selected];
   const detailTask = store.all.find((t) => t.id === detailId) ?? current;
-  // header(1) + margins(2) + footer(1) + padding(2) ≈ 6 chrome rows
-  const viewRows = Math.max(3, rows - 7);
+  // header(1) + margins(2) + footer(1) + table header(1) + spare row(1) + 1
+  const viewRows = Math.max(3, rows - 8);
 
   // list-mode keys
   useInput(
@@ -150,7 +261,10 @@ export function App() {
       } else if (key.rightArrow) {
         setEditCol((c) => (c === null ? 0 : c + 1 >= editCols.length ? null : c + 1));
       } else if (key.escape) {
-        setEditCol(null);
+        if (editCol !== null) setEditCol(null);
+        else if (query) setQuery("");
+      } else if (input === "?") {
+        setHelp(true);
       } else if (key.return) {
         if (editCol !== null && editCols[editCol]) setPicking(true);
         else if (current) {
@@ -168,7 +282,7 @@ export function App() {
       } else if (input === "u") {
         void store.undo();
       } else if (input === "c") {
-        setClientIdx((i) => (i + 1) % Math.max(1, clientOptions.length));
+        setClientPicking(true);
       } else if (input === "/") {
         store.setError(null);
         setMode("search");
@@ -187,26 +301,16 @@ export function App() {
         exit();
       }
     },
-    { isActive: mode === "list" && !store.loading && !picking },
-  );
-
-  // detail-mode keys
-  useInput(
-    (input, key) => {
-      if (key.return || key.escape) setMode("list");
-      else if (input === "o" && detailTask) openInBrowser(detailTask.url);
-      else if (input === "d" && detailTask) void store.mutateStatus(detailTask.id, "Done");
-      else if (input === "s" && detailTask) void store.mutateStatus(detailTask.id, "In progress");
-      else if (input === "u") void store.undo();
-      else if (input === "q") exit();
-    },
-    { isActive: mode === "detail" },
+    { isActive: mode === "list" && !store.loading && !picking && !overlay },
   );
 
   // search-mode keys (TextInput handles the characters)
   useInput(
     (_input, key) => {
-      if (key.return || key.escape) setMode("list");
+      if (key.escape) {
+        setQuery("");
+        setMode("list");
+      } else if (key.return) setMode("list");
     },
     { isActive: mode === "search" },
   );
@@ -245,8 +349,9 @@ export function App() {
           setMode("detail");
         }
       } else if (input === "u") void store.undo();
+      else if (input === "?") setHelp(true);
       else if (input === "b" || key.tab || key.escape) setMode("list");
-      else if (input === "c") setClientIdx((i) => (i + 1) % Math.max(1, clientOptions.length));
+      else if (input === "c") setClientPicking(true);
       else if (input === "/") {
         store.setError(null);
         setMode("search");
@@ -264,12 +369,12 @@ export function App() {
         void store.load(true);
       } else if (input === "q") exit();
     },
-    { isActive: mode === "board" && !store.loading && !picking },
+    { isActive: mode === "board" && !store.loading && !picking && !overlay },
   );
 
   if (store.schema == null && store.loading) {
     return (
-      <Box width={cols} height={rows} alignItems="center" justifyContent="center">
+      <Box width={cols} height={rows - 1} alignItems="center" justifyContent="center">
         <Spinner />
         <Text {...base}> loading tasks…</Text>
       </Box>
@@ -278,7 +383,7 @@ export function App() {
 
   if (store.schema == null && store.error) {
     return (
-      <Box width={cols} height={rows} flexDirection="column" alignItems="center" justifyContent="center">
+      <Box width={cols} height={rows - 1} flexDirection="column" alignItems="center" justifyContent="center">
         <Text color="red">✗ {store.error}</Text>
         <Text {...muted}>press q to quit</Text>
         <QuitOnly onQuit={() => exit()} />
@@ -287,7 +392,17 @@ export function App() {
   }
 
   const schema = store.schema!;
-  const clientLabel = clientFilter ?? "all";
+  // rows taken by a pop-up under the list (border 2 + title 1 + footer 1 + options)
+  const pickerOptions = (name: string | null) =>
+    name ? (schema.props.find((p) => p.name === name)?.options ?? []).length : 0;
+  const overlayRows = picking
+    ? Math.min(12, pickerOptions(editCol !== null ? (editCols[editCol] ?? null) : null)) + 5
+    : clientPicking
+      ? Math.min(12, clientOptions.length) + 5
+      : mode === "search"
+        ? 2
+        : 0;
+  const clientLabel = clientFilter ?? "everyone";
   const activeProp = editCol !== null ? (editCols[editCol] ?? null) : null;
   const colsFit = Math.max(1, Math.floor((cols - 1) / COL_W));
   const boardOffset =
@@ -296,7 +411,9 @@ export function App() {
       : 0;
 
   return (
-    <Box flexDirection="column" width={cols} height={rows} paddingX={1} paddingY={0}>
+    // Height is one row short of the terminal on purpose: when Ink's output
+    // fills the whole screen it clears the terminal on every frame (flicker).
+    <Box flexDirection="column" width={cols} height={rows - 1} paddingX={1} paddingY={0}>
       {/* header */}
       <Box>
         <Text {...base} bold color={ACCENT}>
@@ -313,7 +430,7 @@ export function App() {
             </Text>
           ) : null}
           {" "}
-          · {tasks.length} shown
+          · {mode === "board" ? `${boardColumns.reduce((n, c) => n + c.cards.length, 0)} on board` : `${tasks.length} open`}
         </Text>
         {store.loading ? (
           <Text {...muted}>
@@ -324,9 +441,12 @@ export function App() {
       </Box>
 
       <Box marginTop={1} flexDirection="column" flexGrow={1}>
-        {mode === "add" ? (
+        {help ? (
+          <Help onClose={() => setHelp(false)} />
+        ) : mode === "add" ? (
           <AddForm
             schema={schema}
+            defaults={clientFilter ? { client: clientFilter } : {}}
             onCreated={(t) => {
               store.addTaskLocal(t);
               setMode("list");
@@ -347,15 +467,30 @@ export function App() {
             glowId={store.glowId}
           />
         ) : mode === "detail" && detailTask ? (
-          <TaskDetail task={detailTask} schema={schema} />
+          <TaskDetail
+            task={detailTask}
+            schema={schema}
+            paused={overlay}
+            onSave={(prop, raw) => void store.mutateProp(detailTask.id, prop, raw)}
+            onBack={() => setMode("list")}
+            onOpen={() => {
+              openInBrowser(detailTask.url);
+              store.setFlash("opened in browser");
+            }}
+            onStatus={(st) => void store.mutateStatus(detailTask.id, st)}
+            onUndo={() => void store.undo()}
+            onHelp={() => setHelp(true)}
+            onQuit={() => exit()}
+          />
         ) : tasks.length === 0 ? (
           <Text {...muted}>  no tasks match · press c to change client, / to clear search, a to add</Text>
         ) : (
           <TaskList
+            width={cols}
             tasks={tasks}
             selected={selected}
             schema={schema}
-            rows={viewRows}
+            rows={Math.max(3, viewRows - overlayRows)}
             activeProp={activeProp}
             cursorOn={blinkOn}
             flicker={flicker}
@@ -386,30 +521,55 @@ export function App() {
         </Box>
       ) : null}
 
+      {/* client filter picker */}
+      {clientPicking ? (
+        <Box marginTop={1}>
+          <OptionList
+            title="Filter by client"
+            options={clientOptions.map((c) => c ?? ALL_CLIENTS)}
+            initialSelected={[clientFilter ?? ALL_CLIENTS]}
+            hint={(o) =>
+              String(o === ALL_CLIENTS ? clientCounts.total : (clientCounts.counts.get(o) ?? 0)) + " open"
+            }
+            onConfirm={([v]) => {
+              setClientPicking(false);
+              const idx = clientOptions.findIndex((c) => (c ?? ALL_CLIENTS) === v);
+              setClientIdx(Math.max(0, idx));
+              setSelected(0);
+            }}
+            onCancel={() => setClientPicking(false)}
+          />
+        </Box>
+      ) : null}
+
       {/* search input line */}
       {mode === "search" ? (
         <Box marginTop={1}>
           <Text {...base} color={ACCENT}>/ </Text>
-          <TextInput value={query} onChange={setQuery} focus placeholder="type to filter, enter/esc to apply" />
+          <TextInput value={query} onChange={setQuery} focus placeholder="type to filter · enter keep · esc clear" />
         </Box>
       ) : null}
 
       {/* footer */}
       <Box marginTop={1}>
         {store.error ? (
-          <Text color="red">✗ {store.error}</Text>
+          <Text color="red" wrap="truncate-end">✗ {store.error}</Text>
         ) : store.flash ? (
-          <Text {...base} bold>✓ {store.flash}</Text>
+          <Text {...base} bold wrap="truncate-end">✓ {store.flash}</Text>
         ) : mode === "list" ? (
           activeProp ? (
-            <Text {...muted}>
+            <Text {...muted} wrap="truncate-end">
               ←→ column (<Text {...base} color={ACCENT}>{activeProp}</Text>) · enter edit · esc cancel · d done · s start · u undo · q quit
             </Text>
           ) : (
-            <Text {...muted}>↑↓ move · ←→ edit column · enter details · d done · s start · u undo · b board · c client · / search · a add · o open · r refresh · q quit</Text>
+            <Text {...muted} wrap="truncate-end">
+              ? help · enter open · d done · s start · u undo · a add · / search{query ? " (esc clears)" : ""} · c client · b board · r reload · q quit
+            </Text>
           )
         ) : mode === "board" ? (
-          <Text {...muted}>←→ column · ↑↓ card · shift+←→ (or {"<>"}) move card · u undo · enter details · b list · c client · a add · q quit</Text>
+          <Text {...muted} wrap="truncate-end">
+            ? help · ←→ ↑↓ move · {"< >"} move card · enter open · u undo · b list · c client · a add · q quit
+          </Text>
         ) : (
           <Text {...muted}> </Text>
         )}

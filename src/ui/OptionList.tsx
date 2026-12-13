@@ -8,6 +8,10 @@ interface Props {
   initialSelected?: string[]; // currently chosen (for multi) or [value]
   title?: string;
   color?: string;
+  /** Dim text shown after an option (e.g. a task count). */
+  hint?: (option: string) => string;
+  /** Show at most this many options at once; the list scrolls. */
+  maxVisible?: number;
   onConfirm: (values: string[]) => void;
   onCancel: () => void;
 }
@@ -23,6 +27,8 @@ export function OptionList({
   initialSelected = [],
   title,
   color = ACCENT as string,
+  hint,
+  maxVisible = 12,
   onConfirm,
   onCancel,
 }: Props) {
@@ -57,23 +63,32 @@ export function OptionList({
     }
   });
 
+  const visible = Math.max(1, Math.min(maxVisible, options.length));
+  const start = Math.min(Math.max(0, cursor - visible + 1), Math.max(0, options.length - visible));
+
   return (
     <Box flexDirection="column" borderStyle="round" borderColor={color} paddingX={1}>
       {title ? (
-        <Text {...base} bold color={color}>
+        <Text {...base} bold color={color} wrap="truncate-end">
           {title}
         </Text>
       ) : null}
-      {options.map((o, i) => {
+      {start > 0 ? <Text {...muted}>  ↑ {start} more</Text> : null}
+      {options.slice(start, start + visible).map((o, j) => {
+        const i = start + j;
         const active = i === cursor;
         const marked = multi && chosen.includes(o);
         return (
           <Text key={o} {...base} color={active ? color : undefined} bold={active} inverse={active}>
             {active ? "›" : " "} {multi ? (marked ? "◉" : "○") + " " : ""}
             {o}
+            {hint ? <Text {...muted}>{"  "}{hint(o)}</Text> : null}
           </Text>
         );
       })}
+      {start + visible < options.length ? (
+        <Text {...muted}>  ↓ {options.length - start - visible} more</Text>
+      ) : null}
       <Text {...muted}>
         ↑↓ move {multi ? "· space toggle " : ""}· enter pick · esc cancel
       </Text>

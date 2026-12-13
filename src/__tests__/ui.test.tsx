@@ -54,7 +54,7 @@ describe("App (Ink)", () => {
     const frame = lastFrame() ?? "";
     expect(frame).toContain("nt");
     expect(frame).toContain("First task");
-    expect(frame).toContain("1 shown");
+    expect(frame).toContain("1 open");
   });
 
   it("shows the keybinding footer", async () => {
@@ -128,5 +128,66 @@ describe("App (Ink)", () => {
     await flush();
     expect(updateTask).not.toHaveBeenCalled();
     expect(lastFrame() ?? "").toContain("nothing to undo");
+  });
+
+  it("? shows the help screen and any key closes it", async () => {
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await flush();
+    stdin.write("?");
+    await flush();
+    expect(lastFrame() ?? "").toContain("undo last change");
+    stdin.write("x");
+    await flush();
+    expect(lastFrame() ?? "").toContain("First task");
+  });
+
+  it("c opens a client picker with open-task counts", async () => {
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await flush();
+    stdin.write("c");
+    await flush();
+    const frame = lastFrame() ?? "";
+    expect(frame).toContain("Filter by client");
+    expect(frame).toMatch(/globex\s+1 open/);
+    expect(frame).toContain("every client");
+    expect(frame).toMatch(/acme\s+0 open/);
+  });
+
+  it("esc in search clears the query", async () => {
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await flush();
+    stdin.write("/");
+    await flush();
+    stdin.write("zzz");
+    await flush();
+    expect(lastFrame() ?? "").toContain("0 open");
+    stdin.write("\x1b");
+    await flush();
+    expect(lastFrame() ?? "").toContain("1 open");
+  });
+
+  it("task view edits a field and saves it to Notion", async () => {
+    const { updateTask } = await import("../notion/queries.js");
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await flush();
+    stdin.write("\r"); // open task
+    await flush();
+    expect(lastFrame() ?? "").toContain("Name");
+    stdin.write("e"); // edit Name (first field)
+    await flush();
+    stdin.write("!");
+    await flush();
+    stdin.write("\r");
+    await flush();
+    expect(updateTask).toHaveBeenLastCalledWith(
+      "1",
+      { "Task name": { title: [{ type: "text", text: { content: "First task!" } }] } },
+      expect.anything(),
+    );
+    expect(lastFrame() ?? "").toContain("First task!");
   });
 });

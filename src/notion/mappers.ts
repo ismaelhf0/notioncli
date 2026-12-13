@@ -119,7 +119,7 @@ export function mapPage(page: RawPage, schema: Schema): Task {
   }
 
   const titleVal = values[schema.titleProp];
-  const title = titleVal && titleVal.type === "text" ? titleVal.text : "(untitled)";
+  const title = titleVal && titleVal.type === "text" ? titleVal.text.trim() : "";
 
   let status: string | null = null;
   if (schema.statusProp) {

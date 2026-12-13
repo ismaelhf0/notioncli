@@ -79,28 +79,34 @@ nt refresh                 # re-pull schema after adding columns/options in Noti
 Run `nt` with no arguments for a full-screen view:
 
 ```
-▓▓ nt · notion tasks   client:all · 36 shown
+▓▓ nt · notion tasks   client:everyone · 36 open
 #   TASK                     STATUS        PRIO   CLIENT   DUE
 › 1 Fix the login bug        In progress   High   acme     2026-10-20
   2 Ship v2                  To Do         Medium globex   2026-10-24
 ...
-↑↓ move · enter details · d done · s start · c client · / search · a add · o open · r refresh · q quit
+? help · enter open · d done · s start · u undo · a add · / search · c client · b board · r reload · q quit
 ```
+
+Press `?` any time for the key reference.
 
 | Key | Action |
 |---|---|
 | `↑`/`↓` (or `k`/`j`) | move selection |
-| `←`/`→` | select an editable column (Status / Priority / client); `esc` deselects |
-| `enter` | with a column selected: open a dropdown to change it; otherwise task details |
-| `d` | mark Done |
-| `s` | Start (In progress) |
-| `c` | cycle client filter (all → each client) |
-| `/` | search (type, enter/esc to apply) |
-| `a` | add task (inline form; ↑↓/tab move fields, dropdowns for Client/Priority/Type, enter opens picker / submits on last, esc cancels) |
-| `o` | open selected task in browser |
-| `r` | refresh from Notion (re-pulls schema too) |
-| `b` | toggle the **kanban board** view |
+| `enter` | open the task: every field shown, ↑↓ to pick one, `enter`/`e` to edit it (empty value clears it) |
+| `←`/`→` then `enter` | quick-pick Status / Priority / client right in the list; `esc` deselects |
+| `d` / `s` | mark Done / In progress |
+| `u` | **undo** the last change (status, field edit, board move…) |
+| `c` | filter by client (picker with open-task counts) |
+| `/` | search as you type; `enter` keeps it, `esc` clears it |
+| `a` | add a task: one field per writable column in your database, client pre-filled from the filter; `ctrl+s` saves |
+| `o` | open the task in Notion |
+| `r` | reload from Notion |
+| `b` | kanban board |
+| `?` | help |
 | `q` | quit |
+
+The table adapts to the terminal width: on narrow terminals Priority, then
+Client, then Due are dropped so rows never wrap.
 
 #### Kanban board (`b`)
 A column-per-status board. Columns follow your Status options (so new statuses
@@ -112,12 +118,13 @@ appear automatically). More columns than fit the terminal scroll horizontally.
 | `↑`/`↓` | move between cards in a column |
 | `Shift`+`←`/`→` | **move the selected card** to the previous/next status (optimistic, persists to Notion) |
 | `<` / `>` | same as Shift+arrows (fallback for terminals that eat Shift+arrow) |
-| `enter` | card details · `b` back to list · `c` client · `a` add · `q` quit |
+| `enter` | card details · `u` undo · `b` back to list · `c` client · `a` add · `q` quit |
 
-The board respects the active client filter and search.
+The board respects the active client filter and search. Done columns show the
+most recently finished tasks first.
 
-Status changes are **optimistic**: the list updates instantly and rolls back
-with an error line if Notion rejects the call. Piping `nt` to a non-TTY falls
+Changes are **optimistic**: the list updates instantly; if Notion rejects the
+call, only that field is put back and an error line explains why. `u` undoes. Piping `nt` to a non-TTY falls
 back to the plain `nt ls` list.
 
 #### Retro CRT theme

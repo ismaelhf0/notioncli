@@ -16,9 +16,9 @@ export function coerceToProperty(prop: PropSchema, value: string): Record<string
 function coercePayload(prop: PropSchema, value: string): unknown {
   switch (prop.type) {
     case "title":
-      return { title: [{ type: "text", text: { content: value } }] };
+      return { title: chunkText(value) };
     case "rich_text":
-      return { rich_text: [{ type: "text", text: { content: value } }] };
+      return { rich_text: chunkText(value) };
     case "select": {
       const name = matchOptionName(value, prop.options ?? []);
       return { select: { name } };
@@ -56,4 +56,17 @@ function coercePayload(prop: PropSchema, value: string): unknown {
     default:
       throw new NtError(`Property "${prop.name}" (${prop.type}) is read-only and can't be set from nt.`);
   }
+}
+
+// Notion rejects a rich-text item longer than 2000 characters.
+const NOTION_TEXT_LIMIT = 2000;
+
+/** Rich-text items for any length of text, split under Notion's per-item limit. */
+export function chunkText(content: string): { type: "text"; text: { content: string } }[] {
+  const out: { type: "text"; text: { content: string } }[] = [];
+  const chars = Array.from(content); // don't split surrogate pairs
+  for (let i = 0; i < chars.length; i += NOTION_TEXT_LIMIT) {
+    out.push({ type: "text", text: { content: chars.slice(i, i + NOTION_TEXT_LIMIT).join("") } });
+  }
+  return out;
 }

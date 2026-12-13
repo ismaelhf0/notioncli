@@ -55,8 +55,8 @@ export function Dropdown({
   return (
     <Box flexDirection="column">
       <Box>
-        <Box width={labelWidth}>
-          <Text {...(focus ? { ...base, color: ACCENT, bold: true } : muted)}>
+        <Box width={labelWidth} flexShrink={0}>
+          <Text {...(focus ? { ...base, color: ACCENT, bold: true } : muted)} wrap="truncate-end">
             {focus ? "› " : "  "}
             {label}
           </Text>
