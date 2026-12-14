@@ -6,7 +6,7 @@ import { Dropdown } from "./Dropdown.js";
 import { coerceToProperty } from "../lib/coerce.js";
 import { isWritable } from "../lib/values.js";
 import { createTask } from "../notion/queries.js";
-import { base, muted, ACCENT } from "./theme.js";
+import { base, muted, ACCENT, C } from "./theme.js";
 
 type FieldKind = "text" | "select" | "multi";
 
@@ -183,7 +183,7 @@ export function AddForm({ schema, defaults = {}, onCreated, onCancel }: Props) {
         {saving ? (
           <Text {...base} bold>saving…</Text>
         ) : error ? (
-          <Text color="red">✗ {error}</Text>
+          <Text color={C.red}>✗ {error}</Text>
         ) : (
           <Text {...muted} wrap="truncate-end">
             ↑↓ field · enter pick / next · enter on last field or ctrl+s save · esc cancel

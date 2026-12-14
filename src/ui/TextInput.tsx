@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { Text, useInput } from "ink";
 import { base, muted } from "./theme.js";
 
@@ -12,15 +13,24 @@ interface Props {
 
 /** Minimal single-line text input (ink has no built-in). */
 export function TextInput({ value, onChange, focus, placeholder, mask }: Props) {
+  // Keys can arrive faster than React re-renders (fast typing, paste): build
+  // on the latest value we produced, not the one from the last render, or
+  // characters get lost.
+  const latest = useRef(value);
+  latest.current = value;
+  const set = (v: string) => {
+    latest.current = v;
+    onChange(v);
+  };
   useInput(
     (input, key) => {
       if (key.return || key.tab || key.upArrow || key.downArrow || key.escape) return;
       if (key.backspace || key.delete) {
-        onChange(value.slice(0, -1));
+        set(latest.current.slice(0, -1));
         return;
       }
       if (input && !key.ctrl && !key.meta) {
-        onChange(value + input);
+        set(latest.current + input);
       }
     },
     { isActive: focus },

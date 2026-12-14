@@ -11,8 +11,9 @@ import { Board, buildColumns, COL_W } from "./Board.js";
 import { Calendar, CalendarState } from "./Calendar.js";
 import { Dashboard } from "./Dashboard.js";
 import { useNow } from "./useNow.js";
+import { useChecklist } from "./useChecklist.js";
 import { todayISO } from "../lib/dates.js";
-import { SPINNER_FRAMES, ACCENT, base, muted } from "./theme.js";
+import { SPINNER_FRAMES, ACCENT, base, muted, C } from "./theme.js";
 import { fx } from "./fx.js";
 import { FilterSpec, SORT_MODES, SortMode, dueDateProp } from "../lib/filters.js";
 import { Task } from "../notion/types.js";
@@ -78,8 +79,12 @@ const HELP: { title: string; keys: [string, string][] }[] = [
   {
     title: "Task view",
     keys: [
-      ["↑↓", "choose field"],
+      ["↑↓", "choose field, then checklist items"],
       ["enter / e", "edit field (empty value clears it)"],
+      ["space / enter", "tick / untick checklist item"],
+      ["e · x", "edit · delete checklist item"],
+      ["a", "add checklist item (enter adds the next)"],
+      ["r", "reload checklist"],
       ["esc", "back"],
     ],
   },
@@ -127,8 +132,8 @@ function HelpSection({ sec }: { sec: (typeof HELP)[number] }) {
 function Confirm({ text, onYes, onNo }: { text: string; onYes: () => void; onNo: () => void }) {
   useInput((input) => (input === "y" || input === "Y" ? onYes() : onNo()));
   return (
-    <Box borderStyle="round" borderColor="red" paddingX={1}>
-      <Text color="red" bold wrap="truncate-end">
+    <Box borderStyle="round" borderColor={C.red} paddingX={1}>
+      <Text color={C.red} bold wrap="truncate-end">
         {text} <Text {...muted}>y yes · any other key no</Text>
       </Text>
     </Box>
@@ -279,6 +284,7 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
   const { exit } = useApp();
   const { cols, rows } = useDimensions();
   const store = useTasks();
+  const checklist = useChecklist(store);
   const [mode, setModeRaw] = useState<Mode>(() => loadSettings().startView);
   // the view to come back to from task view / add form / search
   const [lastView, setLastView] = useState<View>(() => loadSettings().startView);
@@ -652,7 +658,7 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
   if (store.schema == null && store.error) {
     return (
       <Box width={cols} height={rows - 1} flexDirection="column" alignItems="center" justifyContent="center">
-        <Text color="red">✗ {store.error}</Text>
+        <Text color={C.red}>✗ {store.error}</Text>
         <Text {...muted}>press q to quit</Text>
         <QuitOnly onQuit={() => exit()} />
       </Box>
@@ -737,12 +743,12 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
       node: <Text {...muted}>{text}</Text>,
     });
     if (store.offlineSince)
-      return [light("red", "offline"), detail(` · saved ${clock(store.offlineSince)} · read-only`, 85)];
+      return [light(C.red, "offline"), detail(` · saved ${clock(store.offlineSince)} · read-only`, 85)];
     const contact = store.contactAt;
-    if (!contact) return [light("yellow", "connecting…")];
+    if (!contact) return [light(C.yellow, "connecting…")];
     if (netNow.getTime() - contact > NET_STALE_MS)
-      return [light("yellow", "no answer"), detail(` · since ${clock(contact)}`)];
-    return [light("green", "online"), detail(` · checked ${clock(contact)}`)];
+      return [light(C.yellow, "no answer"), detail(` · since ${clock(contact)}`)];
+    return [light(C.green, "online"), detail(` · checked ${clock(contact)}`)];
   };
   const segs = (compact: boolean): Seg[] =>
     [
@@ -915,6 +921,14 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
             onHelp={() => setHelp(true)}
             onTrash={() => askTrash(detailTask)}
             onQuit={() => exit()}
+            width={cols - 2}
+            height={contentRows}
+            checklist={checklist.lists[detailTask.id]}
+            onChecklistLoad={() => void checklist.load(detailTask.id)}
+            onToggleItem={(id) => void checklist.toggle(detailTask.id, id)}
+            onEditItem={(id, text) => void checklist.edit(detailTask.id, id, text)}
+            onAddItem={(text, after) => checklist.add(detailTask.id, text, after)}
+            onDeleteItem={(id) => void checklist.remove(detailTask.id, id)}
           />
         ) : tasks.length === 0 ? (
           <Text {...muted}>
@@ -1006,7 +1020,7 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
         {settingsOpen || help ? (
           <Text> </Text>
         ) : store.error ? (
-          <Text color="red" dimColor={noticeFading} wrap="truncate-end">
+          <Text color={C.red} dimColor={noticeFading} wrap="truncate-end">
             ✗ {store.error}
             <Text {...muted}>{"  "}esc</Text>
           </Text>

@@ -4,7 +4,7 @@ import { Schema, Task } from "../notion/types.js";
 import { propValueToString } from "../lib/display.js";
 import { todayISO } from "../lib/dates.js";
 import { bar, dashboardStats, isoWeek, longDay, relativeDay, sparkline } from "../lib/calendar.js";
-import { ACCENT, base, muted, statusStyle } from "./theme.js";
+import { ACCENT, base, muted, statusStyle, C } from "./theme.js";
 import { useNow } from "./useNow.js";
 
 interface Props {
@@ -200,7 +200,7 @@ export function Dashboard(p: Props) {
       <Text {...muted} wrap="truncate-end">
         week {isoWeek(today)} · day {dayOfYear} · {schema.title ?? "Notion"} · client: {p.clientLabel}
       </Text>
-      <Text {...(sync.bad ? { color: "red" as const, bold: true } : muted)} wrap="truncate-end">
+      <Text {...(sync.bad ? { color: C.red, bold: true } : muted)} wrap="truncate-end">
         ● {sync.text}
         {p.refreshMs ? ` · auto-refresh ${p.refreshMs >= 60_000 ? `${p.refreshMs / 60_000} min` : `${p.refreshMs / 1000}s`}` : " · auto-refresh off"}
       </Text>
@@ -251,7 +251,7 @@ export function Dashboard(p: Props) {
     <Box flexShrink={0} height={2}>
       {tiles.slice(0, tileFit).map((t) => (
         <Box key={t.label} width={TILE_W} flexDirection="column" flexShrink={0}>
-          <Text {...base} bold color={t.alert ? "red" : ACCENT}>
+          <Text {...base} bold color={t.alert ? C.red : ACCENT}>
             {t.n}
           </Text>
           <Text {...muted} wrap="truncate-end">
@@ -279,7 +279,7 @@ export function Dashboard(p: Props) {
         return (
           <>
             <Box width={13} flexShrink={0}>
-              <Text {...base} bold={late || rel === "today"} color={late ? "red" : undefined} wrap="truncate-end">
+              <Text {...base} bold={late || rel === "today"} color={late ? C.red : undefined} wrap="truncate-end">
                 {on ? "› " : "  "}
                 {rel}
               </Text>

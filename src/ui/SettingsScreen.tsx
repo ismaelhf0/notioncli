@@ -15,7 +15,7 @@ import {
   envOverrides,
   settingsPath,
 } from "../settings.js";
-import { base, muted, accentStyle, ACCENT } from "./theme.js";
+import { base, muted, accentStyle, ACCENT, C } from "./theme.js";
 
 type Row =
   | { kind: "section"; label: string }
@@ -241,7 +241,7 @@ export function SettingsScreen({ settings: s, onChange, clients, account, onRelo
               </Text>
             </Box>
             <Text
-              {...(r.kind === "action" && r.danger ? { color: "red" as const } : base)}
+              {...(r.kind === "action" && r.danger ? { color: C.red } : base)}
               inverse={active}
               dimColor={Boolean(locked)}
               wrap="truncate-end"
@@ -254,7 +254,7 @@ export function SettingsScreen({ settings: s, onChange, clients, account, onRelo
       })}
       <Box marginTop={1} flexShrink={0}>
         {confirmLogout ? (
-          <Text color="red" bold>
+          <Text color={C.red} bold>
             Log out? This removes your token and cached tasks. y yes · any other key no
           </Text>
         ) : (

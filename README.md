@@ -150,7 +150,7 @@ Changes are **optimistic**: the list updates instantly; if Notion rejects the
 call, only that field is put back and an error line explains why. `u` undoes. Piping `nt` to a non-TTY falls
 back to the plain `nt ls` list.
 
-#### Calendar (`3`)
+#### Calendar (`4`)
 A month grid with every dated task on its day (ranges on every day they
 cover; `!` overdue, `✓` done, `↔` range). `←→ ↑↓` day/week, `[ ]` month,
 `t` today. `enter` lists the day's tasks: `enter` opens one, `<` `>` move it a
@@ -158,7 +158,7 @@ day earlier/later (time and end date kept, `u` undoes), `d` `s` `x` `o` as in
 the list. `a` adds a task already due on the selected day. Wide terminals
 show the day beside the month.
 
-#### Dashboard (`4`)
+#### Dashboard (`1`)
 Big clock, date and week, sync status, tiles (overdue, due today, next 7
 days, open, done today / 7 days, no date, done total), a FOCUS list
 (overdue → next 7 days; `↑↓ enter` opens, `d s x o` act on it), status bars,
@@ -167,6 +167,16 @@ sparkline (counted by last edit) and recently finished tasks. Panels are
 packed to the window, so nothing overflows at any size.
 
 Client filter and search apply to every view.
+
+#### Checklists (task view)
+The task view (`enter` on a task) shows the page's checklist, Notion's to-do
+blocks, with progress (`2/4 ▰▰▰▰▰▱▱▱▱▱`). It sits beside the fields on wide
+terminals and below them on narrow ones. `↓` past the last field moves into it:
+`space`/`enter` ticks, `e` edits, `x` deletes, `a` adds an item below (`enter`
+saves and starts the next, `esc` stops), `r` reloads, `u` undoes any of these.
+Before saving, nt checks the item wasn't changed on the web meanwhile. Items
+with formatting or links are shown but edited in Notion (`o`), so nothing is
+lost. Only top-level to-dos are shown; nested items stay in Notion.
 
 #### Settings (`,` or `nt settings`)
 Changes apply right away and are saved to `~/.config/nt/settings.json`

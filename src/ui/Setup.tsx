@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Box, Text, useApp, useInput } from "ink";
 import { APIErrorCode, isNotionClientError } from "@notionhq/client";
 import { TextInput } from "./TextInput.js";
-import { base, muted, accentStyle, SPINNER_FRAMES } from "./theme.js";
+import { base, muted, accentStyle, SPINNER_FRAMES, C } from "./theme.js";
 import {
   credentialsPath,
   extractNotionId,
@@ -141,7 +141,7 @@ export function Setup({ onDone }: Props) {
         ) : busy ? (
           <Text {...base}>{SPINNER_FRAMES[frame]} checking with Notion…</Text>
         ) : error ? (
-          <Text color="red">✗ {error}</Text>
+          <Text color={C.red}>✗ {error}</Text>
         ) : (
           <Text {...muted}>tab switch field · enter next / save · esc quit</Text>
         )}

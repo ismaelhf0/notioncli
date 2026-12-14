@@ -33,7 +33,9 @@ export const NOTICE_MS = { info: 4000, undo: 6000, error: 10000 };
 
 type UndoEntry =
   | { kind: "field"; taskId: string; title: string; propName: string; prev: PropValue | undefined }
-  | { kind: "trash"; task: Task; index: number };
+  | { kind: "trash"; task: Task; index: number }
+  // changes made outside this hook (checklist items) bring their own undo
+  | { kind: "custom"; run: () => Promise<void> };
 
 const UNDO_LIMIT = 50;
 const OFFLINE_EDIT = "Offline: showing your last saved list, read-only. Press r to retry.";
@@ -386,6 +388,10 @@ export function useTasks() {
       setState((s) => ({ ...s, error: OFFLINE_EDIT }));
       return;
     }
+    if (entry.kind === "custom") {
+      await entry.run();
+      return;
+    }
     if (entry.kind === "trash") {
       const { task, index } = entry;
       setState((s) => ({
@@ -459,9 +465,36 @@ export function useTasks() {
     }
   }, [load]);
 
+  /**
+   * For edits that live outside the task list (checklists): run `fn` in the
+   * same write queue as every other save, refuse while offline, and flip the
+   * header light if the save can't reach Notion. Returns false when refused.
+   */
+  const write = useCallback(
+    async <T,>(fn: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; error: string }> => {
+      if (stateRef.current.offlineSince) {
+        setState((s) => ({ ...s, error: OFFLINE_EDIT }));
+        return { ok: false, error: OFFLINE_EDIT };
+      }
+      try {
+        const value = await enqueue(fn);
+        setState((s) => ({ ...s, contactAt: Date.now() }));
+        return { ok: true, value };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (isOffline(err)) setState((s) => ({ ...s, offlineSince: s.offlineSince ?? s.syncedAt ?? Date.now() }));
+        return { ok: false, error: message };
+      }
+    },
+    [enqueue],
+  );
+  const pushUndoAction = useCallback((run: () => Promise<void>) => pushUndo({ kind: "custom", run }), []);
+
   return {
     ...state,
     load,
+    write,
+    pushUndoAction,
     checkConnection,
     mutateStatus,
     mutateProp,

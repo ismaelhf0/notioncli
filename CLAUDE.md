@@ -9,7 +9,7 @@ Node 20, TypeScript, ESM. Notion SDK `@notionhq/client` API `2025-09-03`
 - **Part 2** (Ink TUI) — done.
 - **Mods done:** fullscreen (alt-screen + OSC), dropdown pickers + inline list
   edit, green-phosphor CRT theme, Track-B ANSI animations, kanban board.
-- 118 tests pass. `npm run typecheck`, `npm test`, `npm run build` all clean.
+- 128 tests pass. `npm run typecheck`, `npm test`, `npm run build` all clean.
 
 ## How the user works (important)
 - Likes **omarchy / retro CLI** aesthetic. Approves direction before big builds;
@@ -128,6 +128,21 @@ Only the `›` arrow blinks (user asked: not the whole title).
 - Help is paged (`helpPages`) to the terminal height.
 - Measured: dashboard ticking = 0 full clears (only the initial one).
 
+## Checklists in the task view (2026-12-14, issue #2)
+- `notion/blocks.ts`: top-level `to_do` blocks only (`listTodos`, ≤10×100 blocks),
+  `mapTodo` sanitizes + flags `plain` (no links/annotations) — only plain items
+  are editable (rewriting rich_text would drop formatting). Add uses `after`
+  (deprecated in newer API versions in favour of `position`, fine on 2025-09-03)
+  and `idempotent: false`. Delete/restore = `blocks.update in_trash`.
+- `ui/useChecklist.ts` (in App, per page id so undo works after leaving the
+  task): optimistic, `store.write` (shared queue + offline refusal + light),
+  re-reads the block first (conflict → show Notion's version), undo via
+  useTasks `{kind:"custom", run}` entries. Pending adds have `pending-N` ids.
+- TaskDetail: one cursor over fields then items; side-by-side ≥100 cols, else
+  stacked and the fields fold to one line while the cursor is in the list.
+- `TextInput` builds on a ref of the latest value: fast typing / paste used to
+  lose characters (state closure was stale between keys).
+
 ## Bottom message line = toast (2026-12-14)
 - User LOVES the "✓ … · u undo" line after actions: every new action should report
   what it did there. It must behave like a toast: auto-clears after
@@ -197,6 +212,11 @@ Only the `›` arrow blinks (user asked: not the whole title).
 - Terminal colors restored on SIGTERM/SIGHUP/crash too. `nt logout` added.
 
 ## GOTCHAS (bugs already hit — don't reintroduce)
+- **TUI colors are hex only** (`theme.ts` `PALETTE` + `C`). Named ANSI colors
+  ("yellow", "red") get remapped by the terminal theme: Omarchy's light "White"
+  theme makes yellow `#4a4a4a` → unreadable on nt's dark OSC background. `muted`
+  is an explicit `dim` shade, not SGR faint. The CLI (`render.ts`, chalk) keeps
+  named colors: it prints on the terminal's own background, so theme colors fit.
 - `coerceToProperty` MUST return `{ [prop.name]: payload }`, NOT the bare
   `{ select: {...} }`. Bare form caused `status is not a property that exists`.
   Locked by `coerce.test.ts`.

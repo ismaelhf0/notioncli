@@ -11,7 +11,7 @@ import {
   saveSettings,
   settingsPath,
 } from "../settings.js";
-import { applyTheme, base, ACCENT } from "../ui/theme.js";
+import { applyTheme, base, muted, ACCENT } from "../ui/theme.js";
 import * as theme from "../ui/theme.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -72,10 +72,19 @@ describe("environment overrides", () => {
 describe("live theme switch", () => {
   it("updates exported colors and shared styles in place", () => {
     applyTheme("amber", false);
-    expect(theme.ACCENT).toBe("yellow");
-    expect(base.color).toBe("yellow");
+    expect(theme.ACCENT).toBe("#ffb000");
+    expect(base.color).toBe("#ffb000");
     applyTheme("green", false);
-    expect(theme.ACCENT).toBe("green");
+    expect(theme.ACCENT).toBe("#2bff5a");
     void ACCENT;
+  });
+
+  it("uses exact hex colors only: terminal themes can't remap them", () => {
+    for (const mode of ["green", "amber", "blue", "color"] as const) {
+      applyTheme(mode, false);
+      for (const c of [theme.FG, theme.ACCENT, base.color, muted.color]) expect(c).toMatch(/^#[0-9a-f]{6}$/);
+      expect(muted.dimColor).toBeFalsy(); // muted is its own shade, not the faint attribute
+    }
+    applyTheme("green", false);
   });
 });
