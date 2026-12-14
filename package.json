@@ -24,7 +24,8 @@
     "start": "node dist/cli.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "install:local": "npm run build && f=$(npm pack --silent --pack-destination \"${TMPDIR:-/tmp}\") && npm install -g --prefix \"$HOME/.local\" \"${TMPDIR:-/tmp}/$f\" && rm -f \"${TMPDIR:-/tmp}/$f\""
   },
   "dependencies": {
     "@notionhq/client": "^5.1.0",

@@ -47,10 +47,15 @@ Put those in your `~/.zshrc` to persist them. See `.env.example`.
 ## Install
 ```bash
 npm install
-npm run build
-npm link        # exposes the `nt` command globally
+npm run install:local   # builds and installs a copy as ~/.local/bin/nt
 ```
-Then `nt --help`. During development, `npm run dev` rebuilds on save.
+Then `nt --help`. Run `npm run install:local` again to update. The installed
+copy doesn't depend on the source folder (switching branches or a broken
+build won't break `nt`) nor on the Node version manager's global folder.
+`~/.local/bin` must be on your PATH.
+
+During development, `npm link` runs `nt` straight from the source folder and
+`npm run dev` rebuilds on save.
 
 ## Usage
 
