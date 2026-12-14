@@ -109,6 +109,7 @@ Press `?` any time for the key reference.
 | `o` | open the task in Notion |
 | `r` | reload from Notion |
 | `b` | kanban board |
+| `,` | settings (also `nt settings`) |
 | `?` | help |
 | `q` | quit |
 
@@ -141,6 +142,23 @@ most recently finished tasks first.
 Changes are **optimistic**: the list updates instantly; if Notion rejects the
 call, only that field is put back and an error line explains why. `u` undoes. Piping `nt` to a non-TTY falls
 back to the plain `nt ls` list.
+
+#### Settings (`,` or `nt settings`)
+Changes apply right away and are saved to `~/.config/nt/settings.json`
+(owner-only):
+
+- **Look & feel**: theme (green / amber / blue / color), boot animation,
+  blinking cursor, flicker, afterglow.
+- **List**: default sort, start with the Today filter, default client, show the
+  Done column on the board.
+- **Sync & safety**: auto-refresh (off / 30s / 1 min / 5 min), ask before
+  marking Done, ask before trash.
+- **Account**: which database you're connected to (enter to switch database or
+  token), where the token is stored (enter moves it between the keyring and
+  the owner-only file), log out.
+
+`NT_THEME`, `NT_FX` and `NT_REFRESH` still override the saved settings; the
+screen marks those rows "set by …". `nt settings` piped prints the settings as JSON.
 
 #### Retro CRT theme
 The UI runs full-screen with a phosphor look. It sets the terminal's own

@@ -28,6 +28,8 @@ export interface Credentials {
   dataSourceId?: string;
   /** "keyring" when the token lives in the desktop keyring, not this file. */
   tokenIn?: "keyring";
+  /** The user chose to keep the token in this file (Settings → Account). */
+  preferFile?: boolean;
 }
 
 /** Read saved credentials (written by the setup screen). Never throws. */
@@ -35,6 +37,7 @@ export function readCredentials(): Credentials {
   try {
     const raw = JSON.parse(fs.readFileSync(credentialsPath(), "utf8")) as Credentials;
     return {
+      preferFile: raw.preferFile === true ? true : undefined,
       tokenIn: raw.tokenIn === "keyring" ? "keyring" : undefined,
       token: typeof raw.token === "string" && raw.token.trim() ? raw.token.trim() : undefined,
       dataSourceId:
@@ -77,13 +80,39 @@ export function saveCredentials(creds: Credentials): "keyring" | "file" {
   return "file";
 }
 
+/** Where the token in use comes from. */
+export function tokenLocation(): "env" | "keyring" | "file" | "none" {
+  if (process.env.NOTION_TOKEN && process.env.NOTION_TOKEN.trim()) return "env";
+  const c = readCredentials();
+  if (c.token) return "file";
+  if (c.tokenIn === "keyring") return "keyring";
+  return "none";
+}
+
+/**
+ * Move the saved token between the keyring and the private file.
+ * Returns where it ended up (unchanged when the keyring isn't available).
+ */
+export function moveToken(to: "keyring" | "file"): "keyring" | "file" | "none" {
+  const c = readCredentials();
+  const token = c.token ?? (c.tokenIn === "keyring" ? keyringLookup() : undefined);
+  if (!token) return "none";
+  if (to === "keyring") return saveCredentials({ token, dataSourceId: c.dataSourceId });
+  writePrivateFile(
+    credentialsPath(),
+    JSON.stringify({ token, dataSourceId: c.dataSourceId, preferFile: true }, null, 2) + "\n",
+  );
+  if (c.tokenIn === "keyring") keyringClear();
+  return "file";
+}
+
 /**
  * Move a token saved in plain text (older nt versions) into the keyring.
  * Returns true when it moved. Safe to call on every start.
  */
 export function migrateTokenToKeyring(): boolean {
   const c = readCredentials();
-  if (!c.token || c.tokenIn === "keyring") return false;
+  if (!c.token || c.tokenIn === "keyring" || c.preferFile) return false;
   return saveCredentials({ token: c.token, dataSourceId: c.dataSourceId }) === "keyring";
 }
 

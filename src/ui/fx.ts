@@ -1,23 +1,12 @@
 import { TERM_FG, ACCENT } from "./theme.js";
+import { FxName, effectOn } from "../settings.js";
 
-// NT_FX controls the retro animations. Default: all on.
-//   (unset) | on | all          -> everything
-//   off | none | 0              -> nothing
-//   "boot,afterglow,blink,..."  -> only those
-const ALL = ["boot", "afterglow", "blink", "flicker"] as const;
-export type FxName = (typeof ALL)[number];
-
-function resolveFx(): Set<string> {
-  const raw = (process.env.NT_FX ?? "").toLowerCase().trim();
-  if (raw === "" || raw === "on" || raw === "all") return new Set(ALL);
-  if (raw === "off" || raw === "none" || raw === "0") return new Set();
-  return new Set(raw.split(",").map((s) => s.trim()).filter(Boolean));
-}
-
-const ENABLED = resolveFx();
+// Which retro animations run: Settings → Look & feel, or NT_FX
+// (on | off | "boot,afterglow,blink,flicker") which overrides the settings.
+export type { FxName };
 
 export function fx(name: FxName): boolean {
-  return ENABLED.has(name);
+  return effectOn(name);
 }
 
 // afterglow duration (ms) a changed row stays "hot"

@@ -55,6 +55,8 @@ export interface PropSchema {
 
 export interface Schema {
   dataSourceId: string;
+  /** Database name shown in Settings → Account. */
+  title?: string;
   titleProp: string; // name of the title property
   statusProp?: string; // name of the status property, if any
   props: PropSchema[];

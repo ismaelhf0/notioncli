@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createElement } from "react";
 import { render } from "ink-testing-library";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// Own config dir per test file: files run in parallel and settings are shared state.
+process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), "nt-test-"));
 
 // disable retro animation timers for deterministic, handle-free tests
 process.env.NT_FX = "off";
@@ -62,6 +68,16 @@ vi.mock("../notion/queries.js", () => ({
 vi.mock("../lib/taskcache.js", () => ({ saveTasksCache: vi.fn(), readTasksCache: vi.fn(() => null) }));
 
 const flush = () => new Promise((r) => setTimeout(r, 20));
+/** Wait (up to 2s) until the frame shows `text`: avoids timing flakes under load. */
+async function waitFor(lastFrame: () => string | undefined, text: string) {
+  for (let i = 0; i < 100; i++) {
+    if ((lastFrame() ?? "").includes(text)) {
+      await flush(); // let the new screen attach its key handlers
+      return;
+    }
+    await flush();
+  }
+}
 
 describe("App (Ink)", () => {
   beforeEach(() => {
@@ -89,7 +105,7 @@ describe("App (Ink)", () => {
   it("opens the inline option picker on right-arrow then enter", async () => {
     const { App } = await import("../ui/App.js");
     const { lastFrame, stdin } = render(createElement(App));
-    await flush();
+    await waitFor(lastFrame, "First task");
     stdin.write("[C"); // right arrow -> select first editable column (Status)
     await flush();
     stdin.write("\r"); // enter -> open picker
@@ -102,7 +118,7 @@ describe("App (Ink)", () => {
   it("switches to the kanban board with 'b' and shows status columns", async () => {
     const { App } = await import("../ui/App.js");
     const { lastFrame, stdin } = render(createElement(App));
-    await flush();
+    await waitFor(lastFrame, "First task");
     stdin.write("b");
     await flush();
     const frame = lastFrame() ?? "";
@@ -116,7 +132,7 @@ describe("App (Ink)", () => {
     const { updateTask } = await import("../notion/queries.js");
     const { App } = await import("../ui/App.js");
     const { lastFrame, stdin } = render(createElement(App));
-    await flush();
+    await waitFor(lastFrame, "First task");
     stdin.write("d");
     await flush();
     expect(updateTask).toHaveBeenLastCalledWith("1", { Status: { status: { name: "Done" } } }, expect.anything());
@@ -133,7 +149,7 @@ describe("App (Ink)", () => {
     vi.mocked(updateTask).mockRejectedValueOnce(new Error("boom"));
     const { App } = await import("../ui/App.js");
     const { lastFrame, stdin } = render(createElement(App));
-    await flush();
+    await waitFor(lastFrame, "First task");
     stdin.write("d");
     await flush();
     const frame = lastFrame() ?? "";
@@ -145,7 +161,7 @@ describe("App (Ink)", () => {
     const { updateTask } = await import("../notion/queries.js");
     const { App } = await import("../ui/App.js");
     const { stdin, lastFrame } = render(createElement(App));
-    await flush();
+    await waitFor(lastFrame, "First task");
     stdin.write("u");
     await flush();
     expect(updateTask).not.toHaveBeenCalled();
@@ -155,7 +171,7 @@ describe("App (Ink)", () => {
   it("? shows the help screen and any key closes it", async () => {
     const { App } = await import("../ui/App.js");
     const { lastFrame, stdin } = render(createElement(App));
-    await flush();
+    await waitFor(lastFrame, "First task");
     stdin.write("?");
     await flush();
     expect(lastFrame() ?? "").toContain("undo last change");
@@ -167,7 +183,7 @@ describe("App (Ink)", () => {
   it("c opens a client picker with open-task counts", async () => {
     const { App } = await import("../ui/App.js");
     const { lastFrame, stdin } = render(createElement(App));
-    await flush();
+    await waitFor(lastFrame, "First task");
     stdin.write("c");
     await flush();
     const frame = lastFrame() ?? "";
@@ -180,7 +196,7 @@ describe("App (Ink)", () => {
   it("esc in search clears the query", async () => {
     const { App } = await import("../ui/App.js");
     const { lastFrame, stdin } = render(createElement(App));
-    await flush();
+    await waitFor(lastFrame, "First task");
     stdin.write("/");
     await flush();
     stdin.write("zzz");
@@ -195,9 +211,9 @@ describe("App (Ink)", () => {
     const { updateTask } = await import("../notion/queries.js");
     const { App } = await import("../ui/App.js");
     const { lastFrame, stdin } = render(createElement(App));
-    await flush();
+    await waitFor(lastFrame, "First task");
     stdin.write("\r"); // open task
-    await flush();
+    await waitFor(lastFrame, "Name");
     expect(lastFrame() ?? "").toContain("Name");
     stdin.write("e"); // edit Name (first field)
     await flush();
@@ -217,7 +233,7 @@ describe("App (Ink)", () => {
     const { trashTask } = await import("../notion/queries.js");
     const { App } = await import("../ui/App.js");
     const { lastFrame, stdin } = render(createElement(App));
-    await flush();
+    await waitFor(lastFrame, "First task");
     stdin.write("x");
     await flush();
     expect(lastFrame() ?? "").toContain("to Notion trash?");
@@ -247,7 +263,7 @@ describe("App (Ink)", () => {
     } as never);
     const { App } = await import("../ui/App.js");
     const { lastFrame, stdin } = render(createElement(App));
-    await flush();
+    await waitFor(lastFrame, "First task");
     stdin.write("d"); // we think it's To Do, but Notion already says Done
     await flush();
     expect(updateTask).not.toHaveBeenCalled();
@@ -257,7 +273,7 @@ describe("App (Ink)", () => {
   it("t filters to due today/overdue, v cycles the sort", async () => {
     const { App } = await import("../ui/App.js");
     const { lastFrame, stdin } = render(createElement(App));
-    await flush();
+    await waitFor(lastFrame, "First task");
     stdin.write("t");
     await flush();
     expect(lastFrame() ?? "").toContain("due≤today");
@@ -281,5 +297,82 @@ describe("App (Ink)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it(", opens settings; changing the default sort saves it", async () => {
+    const { loadSettings, resetSettingsCache } = await import("../settings.js");
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await waitFor(lastFrame, "First task");
+    stdin.write(",");
+    await flush();
+    const frame = lastFrame() ?? "";
+    expect(frame).toContain("settings");
+    expect(frame).toContain("Default sort");
+    expect(frame).toContain("more"); // scrolls on a 24-row terminal
+    // Theme row is first; move to "Default sort" (theme + 4 effects = 5 rows down)
+    for (let i = 0; i < 5; i++) {
+      stdin.write("\x1b[B");
+      await flush();
+    }
+    stdin.write("\x1b[C"); // → next value
+    await flush();
+    expect(lastFrame() ?? "").toContain("‹ priority ›");
+    resetSettingsCache();
+    expect(loadSettings().defaultSort).toBe("priority");
+    const { saveSettings, DEFAULTS } = await import("../settings.js");
+    saveSettings({ ...DEFAULTS });
+    stdin.write("\x1b"); // close
+    await flush();
+    expect(lastFrame() ?? "").toContain("First task");
+  });
+
+  it("asks before Done when that setting is on", async () => {
+    const { saveSettings, DEFAULTS } = await import("../settings.js");
+    saveSettings({ ...DEFAULTS, confirmDone: true });
+    const { updateTask } = await import("../notion/queries.js");
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await waitFor(lastFrame, "First task");
+    stdin.write("d");
+    await flush();
+    expect(lastFrame() ?? "").toContain("Done?");
+    expect(updateTask).not.toHaveBeenCalled();
+    stdin.write("y");
+    await flush();
+    expect(updateTask).toHaveBeenCalled();
+    saveSettings({ ...DEFAULTS });
+  });
+
+  it("the bottom message clears itself after a few seconds", async () => {
+    const { NOTICE_MS } = await import("../ui/useTasks.js");
+    const saved = { ...NOTICE_MS };
+    Object.assign(NOTICE_MS, { info: 60, undo: 60, error: 60 }); // shorten for the test
+    try {
+      const { App } = await import("../ui/App.js");
+      const { lastFrame, stdin } = render(createElement(App));
+      await waitFor(lastFrame, "First task");
+      stdin.write("u"); // "nothing to undo"
+      await flush();
+      expect(lastFrame() ?? "").toContain("nothing to undo");
+      await new Promise((r) => setTimeout(r, 150));
+      expect(lastFrame() ?? "").not.toContain("nothing to undo");
+      expect(lastFrame() ?? "").toContain("? help"); // normal footer is back
+    } finally {
+      Object.assign(NOTICE_MS, saved);
+    }
+  });
+
+  it("esc hides the bottom message right away", async () => {
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await waitFor(lastFrame, "First task");
+    stdin.write("d");
+    await flush();
+    expect(lastFrame() ?? "").toContain("u undo");
+    stdin.write("\x1b");
+    await flush();
+    expect(lastFrame() ?? "").not.toContain("→ Done");
+    expect(lastFrame() ?? "").toContain("? help");
   });
 });

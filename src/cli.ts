@@ -131,6 +131,22 @@ function main(): void {
     .option("-y, --yes", "don't ask for confirmation")
     .action((ref, opts) => run(() => cmdTrash(ref, opts)));
 
+  // nt settings — the settings screen (prints them when not a terminal)
+  program
+    .command("settings")
+    .description("change theme, list defaults, sync and account settings")
+    .action(() =>
+      run(async () => {
+        if (!process.stdout.isTTY) {
+          const { loadSettings } = await import("./settings.js");
+          process.stdout.write(JSON.stringify(loadSettings(), null, 2) + "\n");
+          return;
+        }
+        const { startUI } = await import("./ui/index.js");
+        await startUI({ settings: true });
+      }),
+    );
+
   // nt logout — forget the saved token and database
   program
     .command("logout")

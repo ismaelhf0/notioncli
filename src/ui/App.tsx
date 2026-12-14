@@ -14,6 +14,12 @@ import { FilterSpec, SORT_MODES, SortMode } from "../lib/filters.js";
 import { Task } from "../notion/types.js";
 import { propValueToString } from "../lib/display.js";
 import { isDoneStatus } from "../notion/mappers.js";
+import { SettingsScreen } from "./SettingsScreen.js";
+import { Settings, effectiveRefreshMs, effectiveTheme, loadSettings, saveSettings } from "../settings.js";
+import { applyTheme } from "./theme.js";
+import { deleteCredentials, moveToken, tokenLocation } from "../config.js";
+import { keyringAvailable } from "../lib/keyring.js";
+import { resetClient } from "../notion/client.js";
 
 // Label for "no client filter". Not "all": a real client can be named that.
 const ALL_CLIENTS = "· every client ·";
@@ -37,6 +43,7 @@ const HELP: { title: string; keys: [string, string][] }[] = [
       ["c", "filter by client"],
       ["b", "kanban board"],
       ["o", "open in Notion"],
+      [",", "settings"],
       ["r", "reload from Notion"],
       ["q", "quit"],
     ],
@@ -94,12 +101,6 @@ function Confirm({ text, onYes, onNo }: { text: string; onYes: () => void; onNo:
     </Box>
   );
 }
-
-/** Seconds between background refreshes (NT_REFRESH, default 60, 0 = off). */
-const REFRESH_MS = (() => {
-  const n = Number(process.env.NT_REFRESH ?? 60);
-  return Number.isFinite(n) && n > 0 ? Math.max(15, n) * 1000 : 0;
-})();
 
 const clock = (ms: number) => {
   const d = new Date(ms);
@@ -161,7 +162,16 @@ function openInBrowser(url: string) {
   spawn(cmd, [url], { detached: true, stdio: "ignore" }).unref();
 }
 
-export function App() {
+export interface AppProps {
+  /** Switch database / re-enter token (shows the setup screen). */
+  onRelogin?: () => void;
+  /** Credentials were deleted: show the setup screen. */
+  onLoggedOut?: () => void;
+  /** Open straight into Settings (`nt settings`). */
+  startInSettings?: boolean;
+}
+
+export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProps) {
   const { exit } = useApp();
   const { cols, rows } = useDimensions();
   const store = useTasks();
@@ -177,10 +187,36 @@ export function App() {
   const [cardSel, setCardSel] = useState(0);
   const [help, setHelp] = useState(false);
   const [clientPicking, setClientPicking] = useState(false);
-  const [confirmTrash, setConfirmTrash] = useState<Task | null>(null);
-  const [today, setToday] = useState(false);
-  const [sort, setSort] = useState<SortMode>("due");
-  const overlay = help || clientPicking || confirmTrash !== null;
+  const [settings, setSettings] = useState<Settings>(() => loadSettings());
+  const [settingsOpen, setSettingsOpen] = useState(startInSettings);
+  const [confirm, setConfirm] = useState<{ text: string; run: () => void } | null>(null);
+  const [today, setToday] = useState(settings.startToday);
+  const [sort, setSort] = useState<SortMode>(settings.defaultSort);
+  const overlay = help || clientPicking || confirm !== null || settingsOpen;
+
+  const changeSettings = (next: Settings) => {
+    const saved = saveSettings(next);
+    if (effectiveTheme(saved) !== effectiveTheme(settings)) applyTheme(effectiveTheme(saved));
+    setSettings(saved);
+  };
+
+  /** d: mark Done, asking first when that setting is on. */
+  const markDone = (t: Task | undefined) => {
+    if (!t) return;
+    if (settings.confirmDone && !isDoneStatus(t.status)) {
+      setConfirm({ text: `Mark "${t.title}" Done?`, run: () => void store.mutateStatus(t.id, "Done") });
+    } else void store.mutateStatus(t.id, "Done");
+  };
+  /** x: move to trash, asking first unless that setting is off. */
+  const askTrash = (t: Task | undefined) => {
+    if (!t) return;
+    const run = () => {
+      if (mode === "detail") setMode("list");
+      void store.trash(t.id);
+    };
+    if (settings.confirmTrash) setConfirm({ text: `Move "${t.title}" to Notion trash?`, run });
+    else run();
+  };
 
   // blinking cursor on the selected row
   useEffect(() => {
@@ -219,6 +255,14 @@ export function App() {
     return [null as string | null, ...((prop?.options ?? []).map((o) => o.name))];
   }, [store.schema]);
   const clientFilter = clientOptions[clientIdx % Math.max(1, clientOptions.length)] ?? null;
+  const appliedDefaultClient = useRef(false);
+  useEffect(() => {
+    if (appliedDefaultClient.current || clientOptions.length < 2) return;
+    appliedDefaultClient.current = true;
+    const i = settings.defaultClient ? clientOptions.indexOf(settings.defaultClient) : -1;
+    if (i > 0) setClientIdx(i);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clientOptions]);
 
   const spec: FilterSpec = useMemo(
     () => ({
@@ -246,8 +290,11 @@ export function App() {
       search: query || undefined,
       all: true,
     });
-    // Done columns hold everything ever finished: show the latest first.
-    return buildColumns(statusNames, boardTasks).map((col) =>
+    // Done columns hold everything ever finished: show the latest first
+    // (or hide them, per Settings → List → Board shows Done).
+    return buildColumns(statusNames, boardTasks)
+      .filter((col) => settings.boardShowDone || !isDoneStatus(col.name))
+      .map((col) =>
       isDoneStatus(col.name)
         ? {
             ...col,
@@ -257,7 +304,7 @@ export function App() {
           }
         : col,
     );
-  }, [store.all, store.schema, clientFilter, query]);
+  }, [store.all, store.schema, clientFilter, query, settings.boardShowDone]);
 
   // open tasks per client, for the client picker
   const clientCounts = useMemo(() => {
@@ -283,6 +330,14 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tasks]);
 
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!store.noticeUntil) return;
+    const t = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(t);
+  }, [store.noticeUntil]);
+  const noticeFading = store.noticeUntil !== null && store.noticeUntil - now < 1000;
+
   const current = tasks[selected];
   selectedId.current = current?.id ?? null;
 
@@ -290,14 +345,15 @@ export function App() {
   const busy = picking || overlay || mode === "add" || mode === "search";
   const busyRef = useRef(busy);
   busyRef.current = busy;
+  const refreshMs = effectiveRefreshMs(settings);
   useEffect(() => {
-    if (!REFRESH_MS) return;
+    if (!refreshMs) return;
     const t = setInterval(() => {
       if (!busyRef.current) void store.load(false, true);
-    }, REFRESH_MS);
+    }, refreshMs);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [refreshMs]);
   const detailTask = store.all.find((t) => t.id === detailId) ?? current;
   // header(1) + margins(2) + footer(1) + table header(1) + spare row(1) + 1
   const viewRows = Math.max(3, rows - 8);
@@ -314,6 +370,7 @@ export function App() {
       } else if (key.escape) {
         if (editCol !== null) setEditCol(null);
         else if (query) setQuery("");
+        else store.dismissNotice();
       } else if (input === "?") {
         setHelp(true);
       } else if (key.return) {
@@ -327,13 +384,15 @@ export function App() {
         setCardSel(0);
         setMode("board");
       } else if (input === "d") {
-        if (current) void store.mutateStatus(current.id, "Done");
+        markDone(current);
       } else if (input === "s") {
         if (current) void store.mutateStatus(current.id, "In progress");
       } else if (input === "u") {
         void store.undo();
       } else if (input === "x") {
-        if (current) setConfirmTrash(current);
+        askTrash(current);
+      } else if (input === ",") {
+        setSettingsOpen(true);
       } else if (input === "t") {
         setToday((v) => !v);
       } else if (input === "v") {
@@ -406,11 +465,13 @@ export function App() {
           setMode("detail");
         }
       } else if (input === "u") void store.undo();
-      else if (input === "x") {
-        const t = cur?.cards[cardSel];
-        if (t) setConfirmTrash(t);
-      } else if (input === "?") setHelp(true);
-      else if (input === "b" || key.tab || key.escape) setMode("list");
+      else if (input === "x") askTrash(cur?.cards[cardSel]);
+      else if (input === ",") setSettingsOpen(true);
+      else if (input === "?") setHelp(true);
+      else if (input === "b" || key.tab || key.escape) {
+        if (key.escape) store.dismissNotice();
+        setMode("list");
+      }
       else if (input === "c") setClientPicking(true);
       else if (input === "/") {
         store.setError(null);
@@ -459,7 +520,7 @@ export function App() {
     ? Math.min(12, pickerOptions(editCol !== null ? (editCols[editCol] ?? null) : null)) + 5
     : clientPicking
       ? Math.min(12, clientOptions.length) + 5
-      : confirmTrash
+      : confirm
         ? 4
       : mode === "search"
         ? 2
@@ -521,7 +582,31 @@ export function App() {
       </Box>
 
       <Box marginTop={1} flexDirection="column" flexGrow={1}>
-        {help ? (
+        {settingsOpen ? (
+          <SettingsScreen
+            settings={settings}
+            onChange={changeSettings}
+            clients={clientOptions.filter((c): c is string => c !== null)}
+            account={{
+              database: `${schema.title ?? "database"} · ${schema.dataSourceId.slice(0, 8)}…`,
+              tokenIn: tokenLocation(),
+              keyringAvailable: keyringAvailable(),
+            }}
+            onRelogin={() => onRelogin?.()}
+            onMoveToken={(to) => {
+              const where = moveToken(to);
+              store.setFlash(where === "keyring" ? "token moved to the system keyring" : where === "file" ? "token moved to the owner-only file" : "no saved token to move");
+            }}
+            onLogout={() => {
+              deleteCredentials();
+              resetClient();
+              if (onLoggedOut) onLoggedOut();
+              else exit();
+            }}
+            onClose={() => setSettingsOpen(false)}
+            maxLines={rows - 9}
+          />
+        ) : help ? (
           <Help onClose={() => setHelp(false)} />
         ) : mode === "add" ? (
           <AddForm
@@ -552,15 +637,18 @@ export function App() {
             schema={schema}
             paused={overlay}
             onSave={(prop, raw) => void store.mutateProp(detailTask.id, prop, raw)}
-            onBack={() => setMode("list")}
+            onBack={() => {
+              store.dismissNotice();
+              setMode("list");
+            }}
             onOpen={() => {
               openInBrowser(detailTask.url);
               store.setFlash("opened in browser");
             }}
-            onStatus={(st) => void store.mutateStatus(detailTask.id, st)}
+            onStatus={(st) => (st === "Done" ? markDone(detailTask) : void store.mutateStatus(detailTask.id, st))}
             onUndo={() => void store.undo()}
             onHelp={() => setHelp(true)}
-            onTrash={() => setConfirmTrash(detailTask)}
+            onTrash={() => askTrash(detailTask)}
             onQuit={() => exit()}
           />
         ) : tasks.length === 0 ? (
@@ -605,17 +693,16 @@ export function App() {
       ) : null}
 
       {/* trash confirmation */}
-      {confirmTrash ? (
+      {confirm ? (
         <Box marginTop={1}>
           <Confirm
-            text={`Move "${confirmTrash.title}" to Notion trash?`}
+            text={confirm.text}
             onYes={() => {
-              const t = confirmTrash;
-              setConfirmTrash(null);
-              if (mode === "detail") setMode("list");
-              void store.trash(t.id);
+              const c = confirm;
+              setConfirm(null);
+              c.run();
             }}
-            onNo={() => setConfirmTrash(null)}
+            onNo={() => setConfirm(null)}
           />
         </Box>
       ) : null}
@@ -651,10 +738,17 @@ export function App() {
 
       {/* footer */}
       <Box marginTop={1}>
-        {store.error ? (
-          <Text color="red" wrap="truncate-end">✗ {store.error}</Text>
+        {settingsOpen || help ? (
+          <Text> </Text>
+        ) : store.error ? (
+          <Text color="red" dimColor={noticeFading} wrap="truncate-end">
+            ✗ {store.error}
+            <Text {...muted}>{"  "}esc</Text>
+          </Text>
         ) : store.flash ? (
-          <Text {...base} bold wrap="truncate-end">✓ {store.flash}</Text>
+          <Text {...base} bold={!noticeFading} dimColor={noticeFading} wrap="truncate-end">
+            ✓ {store.flash}
+          </Text>
         ) : mode === "list" ? (
           activeProp ? (
             <Text {...muted} wrap="truncate-end">
@@ -662,7 +756,7 @@ export function App() {
             </Text>
           ) : (
             <Text {...muted} wrap="truncate-end">
-              ? help · enter open · d done · s start · u undo · a add · / search{query ? " (esc clears)" : ""} · t today · v sort · c client · b board · x trash · q quit
+              ? help · enter open · d done · s start · u undo · a add · / search{query ? " (esc clears)" : ""} · t today · v sort · c client · b board · x trash · , settings · q quit
             </Text>
           )
         ) : mode === "board" ? (

@@ -48,7 +48,9 @@ export async function fetchSchema(): Promise<Schema> {
     () => client.dataSources.retrieve({ data_source_id: dataSourceId }),
     "retrieve data source",
   );
-  const schema = parseSchema(dataSourceId, (res as { properties: Record<string, RawProp> }).properties);
+  const raw = res as { properties: Record<string, RawProp>; title?: { plain_text?: string }[] };
+  const schema = parseSchema(dataSourceId, raw.properties);
+  schema.title = sanitizeText((raw.title ?? []).map((t) => t.plain_text ?? "").join("")) || undefined;
   await writeCache(schema);
   return schema;
 }

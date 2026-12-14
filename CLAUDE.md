@@ -9,7 +9,7 @@ Node 20, TypeScript, ESM. Notion SDK `@notionhq/client` API `2025-09-03`
 - **Part 2** (Ink TUI) — done.
 - **Mods done:** fullscreen (alt-screen + OSC), dropdown pickers + inline list
   edit, green-phosphor CRT theme, Track-B ANSI animations, kanban board.
-- 90 tests pass. `npm run typecheck`, `npm test`, `npm run build` all clean.
+- 99 tests pass. `npm run typecheck`, `npm test`, `npm run build` all clean.
 
 ## How the user works (important)
 - Likes **omarchy / retro CLI** aesthetic. Approves direction before big builds;
@@ -108,6 +108,30 @@ Only the `›` arrow blinks (user asked: not the whole title).
 - Help is two columns so it fits 24 rows (Ink squashes overflowing boxes and lines overlap).
 - Titles trimmed; date-times shown local `YYYY-MM-DD HH:mm`.
 
+## Bottom message line = toast (2026-12-14)
+- User LOVES the "✓ … · u undo" line after actions: every new action should report
+  what it did there. It must behave like a toast: auto-clears after
+  `NOTICE_MS` (info 4s, with "u undo" 6s, errors 10s), dims in its last second,
+  Esc dismisses (list: Esc clears inline column → search → message), a new
+  message restarts the timer. Logic in useTasks (effect on flash/error,
+  `dismissNotice`, `noticeUntil`); fade tick in App only while a message shows.
+- Tests shorten NOTICE_MS by mutating the exported object.
+
+## Settings (2026-12-13)
+- `src/settings.ts`: settings.json (writePrivateFile), `sanitizeSettings` drops
+  bad values, refresh clamped ≥15s. Env NT_THEME/NT_FX/NT_REFRESH override
+  (`effectiveTheme`, `effectOn`, `effectiveRefreshMs`); the screen shows the
+  effective value + "set by …" and locks the row.
+- `ui/SettingsScreen.tsx` (`,` key / `nt settings`): rows scroll (`maxLines`) so it
+  fits 24 rows. Account actions: re-login (Root shows Setup, App remounts via
+  `key`), move token keyring⇄file (`moveToken`; `preferFile` stops auto-migration),
+  log out (confirm y). Logout keeps settings.json (preferences, not secrets).
+- Theme switches live: theme.ts exports are `let` + `applyTheme()` (ESM live
+  bindings; style objects mutated in place). Don't turn them back into const.
+- d asks first when `confirmDone`; x asks unless `confirmTrash` is off (generic
+  `confirm` overlay in App).
+- vitest.config sets XDG_CONFIG_HOME to a temp dir: tests never touch ~/.config/nt.
+
 ## Phase 3 (2026-12-13)
 - **Keyring** (`lib/keyring.ts`, secret-tool): token stored under
   service=nt-notioncli account=notion-token; credentials.json then has
@@ -160,6 +184,6 @@ Only the `›` arrow blinks (user asked: not the whole title).
 ## Open thread
 - The user's long-ago "also make some kind of…" turned out to be the kanban
   board — now done. Nothing else pending unless they raise it.
-- Is a git repo (cloned from github.com/ismaelhf0/notioncli). No commits made yet.
-- Branch `hardening`: Phase 1 f3f571e, Phase 2 a066a37, Phase 3 done (not committed
-  yet). Not pushed. Remaining from audit: 2 untitled tasks in the user's DB (data).
+- Is a git repo (cloned from github.com/ismaelhf0/notioncli, PUBLIC: never commit secrets).
+- Branch `hardening` (pushed): Phase 1 f3f571e, Phase 2 a066a37, Phase 3 1f07175,
+  then Settings + toast messages. Remaining from audit: 2 untitled tasks in the user's DB (data).

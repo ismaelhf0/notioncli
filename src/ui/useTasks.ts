@@ -21,7 +21,12 @@ interface State {
   offlineSince: number | null;
   /** Last time the list was loaded from Notion. */
   syncedAt: number | null;
+  /** When the current flash/error line disappears (epoch ms). */
+  noticeUntil: number | null;
 }
+
+// How long the bottom message line stays, like a toast.
+export const NOTICE_MS = { info: 4000, undo: 6000, error: 10000 };
 
 type UndoEntry =
   | { kind: "field"; taskId: string; title: string; propName: string; prev: PropValue | undefined }
@@ -40,6 +45,7 @@ export function useTasks() {
     glowId: null,
     offlineSince: null,
     syncedAt: null,
+    noticeUntil: null,
   });
   const glowTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -119,6 +125,30 @@ export function useTasks() {
   useEffect(() => {
     void load(false);
   }, [load]);
+
+  // Messages behave like toasts: each new one starts its own timer and
+  // clears itself (unless something newer replaced it first).
+  useEffect(() => {
+    const { flash, error } = state;
+    if (!flash && !error) {
+      if (stateRef.current.noticeUntil !== null) setState((s) => ({ ...s, noticeUntil: null }));
+      return;
+    }
+    const ms = error ? NOTICE_MS.error : flash?.includes("u undo") ? NOTICE_MS.undo : NOTICE_MS.info;
+    setState((s) => ({ ...s, noticeUntil: Date.now() + ms }));
+    const t = setTimeout(() => {
+      setState((s) =>
+        s.flash === flash && s.error === error ? { ...s, flash: null, error: null, noticeUntil: null } : s,
+      );
+    }, ms);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.flash, state.error]);
+
+  /** Esc: hide the message now. */
+  const dismissNotice = useCallback(() => {
+    setState((s) => (s.flash || s.error ? { ...s, flash: null, error: null, noticeUntil: null } : s));
+  }, []);
 
   const setFlash = useCallback((msg: string | null) => {
     setState((s) => ({ ...s, flash: msg }));
@@ -382,6 +412,7 @@ export function useTasks() {
     addTaskLocal,
     setFlash,
     setError,
+    dismissNotice,
   };
 }
 

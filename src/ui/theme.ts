@@ -1,3 +1,4 @@
+import { ThemeName, effectiveTheme } from "../settings.js";
 import { isDoneStatus } from "../notion/mappers.js";
 import { isOverdue, isToday, dayPart } from "../lib/dates.js";
 
@@ -22,15 +23,12 @@ export interface Style {
   inverse?: boolean;
 }
 
-type Mode = "green" | "amber" | "blue" | "color";
+type Mode = ThemeName;
 
-function resolveMode(): Mode {
-  const m = (process.env.NT_THEME ?? "green").toLowerCase();
-  if (m === "amber" || m === "blue" || m === "color") return m;
-  return "green";
-}
-
-export const MODE: Mode = resolveMode();
+// These are `let` on purpose: applyTheme() reassigns them and every importer
+// sees the new value (ES module live bindings), so the theme can change while
+// the app runs. Components re-read them on the next render.
+export let MODE: Mode = effectiveTheme();
 
 // Per-mode base palette.
 const PALETTE: Record<Mode, { bg: InkColor; fg: InkColor; accent: InkColor; mono: boolean }> = {
@@ -40,9 +38,9 @@ const PALETTE: Record<Mode, { bg: InkColor; fg: InkColor; accent: InkColor; mono
   color: { bg: "black", fg: undefined, accent: "magenta", mono: false },
 };
 
-export const BACKGROUND: InkColor = PALETTE[MODE].bg;
-export const FG: InkColor = PALETTE[MODE].fg;
-export const ACCENT: InkColor = PALETTE[MODE].accent;
+export let BACKGROUND: InkColor = PALETTE[MODE].bg;
+export let FG: InkColor = PALETTE[MODE].fg;
+export let ACCENT: InkColor = PALETTE[MODE].accent;
 
 // Actual terminal fg/bg (hex) applied via OSC escapes for the full-window
 // phosphor look. Restored on exit.
@@ -52,13 +50,33 @@ const HEX: Record<Mode, { fg: string; bg: string }> = {
   blue: { fg: "#eaeaea", bg: "#000093" },
   color: { fg: "#e0e0e0", bg: "#000000" },
 };
-export const TERM_FG = HEX[MODE].fg;
-export const TERM_BG = HEX[MODE].bg;
+export let TERM_FG = HEX[MODE].fg;
+export let TERM_BG = HEX[MODE].bg;
 
 /** Base text style every component starts from (sets the phosphor color). */
 export const base: Style = { color: FG };
 export const muted: Style = { color: FG, dimColor: true };
 export const accentStyle: Style = { color: ACCENT, bold: true };
+
+const osc = (code: number, color: string) => `\x1b]${code};${color}\x07`;
+
+/**
+ * Switch the palette now. Style objects are updated in place (components hold
+ * references to them) and, when running full-screen, the terminal's own
+ * foreground/background are re-sent so the whole window changes.
+ */
+export function applyTheme(mode: Mode, writeTerminal = true): void {
+  MODE = mode;
+  BACKGROUND = PALETTE[mode].bg;
+  FG = PALETTE[mode].fg;
+  ACCENT = PALETTE[mode].accent;
+  TERM_FG = HEX[mode].fg;
+  TERM_BG = HEX[mode].bg;
+  Object.assign(base, { color: FG });
+  Object.assign(muted, { color: FG, dimColor: true });
+  Object.assign(accentStyle, { color: ACCENT, bold: true });
+  if (writeTerminal && process.stdout.isTTY) process.stdout.write(osc(10, TERM_FG) + osc(11, TERM_BG));
+}
 
 export function statusStyle(status: string | null): Style {
   const { mono } = PALETTE[MODE];
