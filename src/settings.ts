@@ -5,6 +5,8 @@ import { configDir, writePrivateFile } from "./config.js";
 export type ThemeName = "green" | "amber" | "blue" | "color";
 export type SortName = "due" | "priority" | "recent" | "name";
 export type FxName = "boot" | "afterglow" | "blink" | "flicker";
+export type ViewName = "list" | "board" | "calendar" | "dashboard";
+export type WeekStartName = "monday" | "sunday";
 
 export interface Settings {
   theme: ThemeName;
@@ -18,12 +20,18 @@ export interface Settings {
   refreshSecs: number;
   confirmDone: boolean;
   confirmTrash: boolean;
+  /** View shown when nt opens. */
+  startView: ViewName;
+  weekStart: WeekStartName;
+  clock24: boolean;
 }
 
 export const THEMES: ThemeName[] = ["green", "amber", "blue", "color"];
 export const SORTS: SortName[] = ["due", "priority", "recent", "name"];
 export const REFRESH_CHOICES = [0, 30, 60, 300];
 export const FX_NAMES: FxName[] = ["boot", "blink", "flicker", "afterglow"];
+export const VIEWS: ViewName[] = ["dashboard", "list", "board", "calendar"];
+export const WEEK_STARTS: WeekStartName[] = ["monday", "sunday"];
 
 export const DEFAULTS: Settings = {
   theme: "green",
@@ -35,6 +43,9 @@ export const DEFAULTS: Settings = {
   refreshSecs: 60,
   confirmDone: false,
   confirmTrash: true,
+  startView: "list",
+  weekStart: "monday",
+  clock24: true,
 };
 
 export const settingsPath = () => path.join(configDir(), "settings.json");
@@ -63,6 +74,9 @@ export function sanitizeSettings(raw: unknown): Settings {
     refreshSecs: Number.isFinite(secs) && secs >= 0 ? (secs === 0 ? 0 : Math.max(15, Math.round(secs))) : DEFAULTS.refreshSecs,
     confirmDone: bool(r.confirmDone, DEFAULTS.confirmDone),
     confirmTrash: bool(r.confirmTrash, DEFAULTS.confirmTrash),
+    startView: pick(r.startView, VIEWS, DEFAULTS.startView),
+    weekStart: pick(r.weekStart, WEEK_STARTS, DEFAULTS.weekStart),
+    clock24: bool(r.clock24, DEFAULTS.clock24),
   };
 }
 

@@ -3,6 +3,14 @@ import { mapPage } from "./mappers.js";
 import { Schema, Task } from "./types.js";
 import { getDataSourceId } from "../config.js";
 
+/**
+ * Smallest request Notion offers (who am I). Used only to check that Notion
+ * is reachable; the answer is ignored.
+ */
+export async function pingNotion(): Promise<void> {
+  await withNotion(() => getClient().users.me({}), "ping");
+}
+
 /** Fetch all pages in the data source (paginated), mapped to Tasks. */
 export async function queryAllTasks(schema: Schema): Promise<Task[]> {
   const client = getClient();

@@ -8,9 +8,13 @@ import { AddForm } from "./AddForm.js";
 import { TextInput } from "./TextInput.js";
 import { OptionList } from "./OptionList.js";
 import { Board, buildColumns, COL_W } from "./Board.js";
+import { Calendar, CalendarState } from "./Calendar.js";
+import { Dashboard } from "./Dashboard.js";
+import { useNow } from "./useNow.js";
+import { todayISO } from "../lib/dates.js";
 import { SPINNER_FRAMES, ACCENT, base, muted } from "./theme.js";
 import { fx } from "./fx.js";
-import { FilterSpec, SORT_MODES, SortMode } from "../lib/filters.js";
+import { FilterSpec, SORT_MODES, SortMode, dueDateProp } from "../lib/filters.js";
 import { Task } from "../notion/types.js";
 import { propValueToString } from "../lib/display.js";
 import { isDoneStatus } from "../notion/mappers.js";
@@ -24,9 +28,29 @@ import { resetClient } from "../notion/client.js";
 // Label for "no client filter". Not "all": a real client can be named that.
 const ALL_CLIENTS = "· every client ·";
 
-type Mode = "list" | "detail" | "add" | "search" | "board";
+type Mode = "list" | "detail" | "add" | "search" | "board" | "calendar" | "dashboard";
+type View = "list" | "board" | "calendar" | "dashboard";
+const VIEW_ORDER: View[] = ["dashboard", "list", "board", "calendar"];
+const isView = (m: Mode): m is View => (VIEW_ORDER as string[]).includes(m);
+const NET_CHECK_MS = { online: 30_000, offline: 10_000 };
+// No answer from Notion for this long (2 missed checks + slack) = "no answer".
+const NET_STALE_MS = 75_000;
 
 const HELP: { title: string; keys: [string, string][] }[] = [
+  {
+    title: "Everywhere",
+    keys: [
+      ["1 2 3 4 / tab", "dashboard · list · board · calendar"],
+      ["a", "add a task"],
+      ["/", "search (esc clears)"],
+      ["c", "filter by client"],
+      ["u", "undo last change (also trash)"],
+      ["r", "reload from Notion"],
+      [",", "settings"],
+      ["?", "this help"],
+      ["q", "quit"],
+    ],
+  },
   {
     title: "List",
     keys: [
@@ -34,18 +58,21 @@ const HELP: { title: string; keys: [string, string][] }[] = [
       ["enter", "open task (view + edit every field)"],
       ["←→ then enter", "pick Status / Priority / client inline"],
       ["d / s", "mark Done / In progress"],
-      ["u", "undo last change (also trash)"],
-      ["x", "move to Notion trash (asks first)"],
+      ["x", "move to Notion trash"],
       ["t", "only due today / overdue"],
       ["v", "sort: due → priority → recent → name"],
-      ["a", "add a task"],
-      ["/", "search (esc clears)"],
-      ["c", "filter by client"],
-      ["b", "kanban board"],
       ["o", "open in Notion"],
-      [",", "settings"],
-      ["r", "reload from Notion"],
-      ["q", "quit"],
+    ],
+  },
+  {
+    title: "Calendar",
+    keys: [
+      ["←→ ↑↓", "day / week"],
+      ["[ ] / pgup pgdn", "previous / next month"],
+      ["t", "jump to today"],
+      ["enter", "tasks of the day (enter again opens)"],
+      ["< > / shift+←→", "move task one day earlier / later"],
+      ["a", "add a task on that day"],
     ],
   },
   {
@@ -53,7 +80,7 @@ const HELP: { title: string; keys: [string, string][] }[] = [
     keys: [
       ["↑↓", "choose field"],
       ["enter / e", "edit field (empty value clears it)"],
-      ["esc", "back to list"],
+      ["esc", "back"],
     ],
   },
   {
@@ -62,7 +89,13 @@ const HELP: { title: string; keys: [string, string][] }[] = [
       ["←→ ↑↓", "move between columns / cards"],
       ["shift+←→ or < >", "move card to next status"],
       ["enter", "open task"],
-      ["b / esc", "back to list"],
+    ],
+  },
+  {
+    title: "Dashboard",
+    keys: [
+      ["↑↓ enter", "pick from FOCUS and open it"],
+      ["d s x o", "done · start · trash · open in Notion"],
     ],
   },
 ];
@@ -107,27 +140,98 @@ const clock = (ms: number) => {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 
-/** Key reference. Two columns so it fits a 24-row terminal. */
-function Help({ onClose }: { onClose: () => void }) {
-  useInput(() => onClose());
-  const [list, ...others] = HELP;
+const HELP_COL_W = 58;
+
+/**
+ * Pack help sections into columns of at most `lines` rows, then into pages
+ * of as many columns as the width allows. Pure, so it is testable.
+ */
+export function helpPages(lines: number, width: number): (typeof HELP)[number][][][] {
+  const cols: (typeof HELP)[number][][] = [];
+  let col: (typeof HELP)[number][] = [];
+  let used = 0;
+  for (const sec of HELP) {
+    const h = sec.keys.length + 2; // title + keys + gap
+    if (col.length && used + h > lines) {
+      cols.push(col);
+      col = [];
+      used = 0;
+    }
+    col.push(sec);
+    used += h;
+  }
+  if (col.length) cols.push(col);
+  const per = Math.max(1, Math.floor(width / HELP_COL_W));
+  const pages: (typeof HELP)[number][][][] = [];
+  for (let i = 0; i < cols.length; i += per) pages.push(cols.slice(i, i + per));
+  return pages;
+}
+
+/** Key reference, paged so it never overflows the terminal. */
+function Help({ onClose, lines, width }: { onClose: () => void; lines: number; width: number }) {
+  const pages = helpPages(Math.max(6, lines - 4), Math.max(HELP_COL_W, width - 4));
+  const [page, setPage] = useState(0);
+  const pg = Math.min(page, pages.length - 1);
+  useInput((input, key) => {
+    if (pages.length > 1 && (key.rightArrow || input === " " || key.pageDown)) return setPage((p) => (p + 1) % pages.length);
+    if (pages.length > 1 && (key.leftArrow || key.pageUp)) return setPage((p) => (p - 1 + pages.length) % pages.length);
+    onClose();
+  });
   return (
     <Box flexDirection="column" borderStyle="round" borderColor={ACCENT} paddingX={1} flexShrink={0}>
       <Text {...base} bold color={ACCENT}>
-        ▓ keys <Text {...muted}>· any key to close</Text>
+        ▓ keys{" "}
+        <Text {...muted}>
+          {pages.length > 1 ? `· page ${pg + 1}/${pages.length} · ←→ / space more · ` : "· "}any other key closes
+        </Text>
       </Text>
-      <Box marginTop={1} flexDirection="row" flexWrap="wrap">
-        <Box flexDirection="column" width={58} flexShrink={0}>
-          <HelpSection sec={list} />
-        </Box>
-        <Box flexDirection="column" width={58} flexShrink={0}>
-          {others.map((sec) => (
-            <HelpSection key={sec.title} sec={sec} />
-          ))}
-        </Box>
+      <Box marginTop={1} flexDirection="row">
+        {pages[pg].map((col, i) => (
+          <Box key={i} flexDirection="column" width={HELP_COL_W} flexShrink={0}>
+            {col.map((sec) => (
+              <HelpSection key={sec.title} sec={sec} />
+            ))}
+          </Box>
+        ))}
       </Box>
     </Box>
   );
+}
+
+interface Seg {
+  key: string;
+  /** Higher = kept longer when space runs out. */
+  prio: number;
+  /** Plain text, used to measure the width. */
+  text: string;
+  node: JSX.Element;
+}
+
+/** Display width: emoji and CJK take two cells. */
+export function textWidth(s: string): number {
+  let w = 0;
+  for (const ch of s) {
+    w += /\p{Extended_Pictographic}|[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]/u.test(ch) ? 2 : 1;
+  }
+  return w;
+}
+
+/**
+ * Drop the lowest-priority segments until the rest fit `width`. Returns null
+ * if even the essentials (prio ≥ 95) don't fit, unless `force` is set.
+ */
+export function fitSegments<T extends { prio: number; text: string }>(segs: T[], width: number, force = false): T[] | null {
+  const kept = [...segs];
+  const total = () => kept.reduce((n, s) => n + textWidth(s.text), 0);
+  while (total() > width) {
+    let low = -1;
+    kept.forEach((s, i) => {
+      if (s.prio < 95 && (low < 0 || s.prio < kept[low].prio)) low = i;
+    });
+    if (low < 0) return force ? kept : null;
+    kept.splice(low, 1);
+  }
+  return kept;
 }
 
 /** Terminal size that updates on resize. */
@@ -175,7 +279,18 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
   const { exit } = useApp();
   const { cols, rows } = useDimensions();
   const store = useTasks();
-  const [mode, setMode] = useState<Mode>("list");
+  const [mode, setModeRaw] = useState<Mode>(() => loadSettings().startView);
+  // the view to come back to from task view / add form / search
+  const [lastView, setLastView] = useState<View>(() => loadSettings().startView);
+  const setMode = (m: Mode) => {
+    if (isView(m)) setLastView(m);
+    setModeRaw(m);
+  };
+  const back = () => setMode(lastView);
+  const [cal, setCal] = useState<CalendarState>(() => ({ day: todayISO(), focus: "grid", selId: null }));
+  const [dashSel, setDashSel] = useState<string | null>(null);
+  // "today" for the calendar: ticks on the minute so midnight rolls over
+  const dayNow = useNow(60_000, mode === "calendar");
   const [selected, setSelected] = useState(0);
   const [clientIdx, setClientIdx] = useState(0); // 0 = all
   const [query, setQuery] = useState("");
@@ -211,7 +326,7 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
   const askTrash = (t: Task | undefined) => {
     if (!t) return;
     const run = () => {
-      if (mode === "detail") setMode("list");
+      if (mode === "detail") back();
       void store.trash(t.id);
     };
     if (settings.confirmTrash) setConfirm({ text: `Move "${t.title}" to Notion trash?`, run });
@@ -278,6 +393,19 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
     [store.all, store.schema, spec, sort],
   );
 
+  // every task (done too) under the client filter + search: board, calendar, dashboard
+  const scopedAll = useMemo(
+    () =>
+      store.schema
+        ? visibleTasks(store.all, store.schema, {
+            props: (clientFilter ? { client: clientFilter } : {}) as Record<string, string>,
+            search: query || undefined,
+            all: true,
+          })
+        : [],
+    [store.all, store.schema, clientFilter, query],
+  );
+
   // board: group tasks (incl. done) into status columns
   const boardColumns = useMemo(() => {
     const schema = store.schema;
@@ -285,11 +413,7 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
     const statusNames = (
       schema.props.find((p) => p.name === schema.statusProp)?.options ?? []
     ).map((o) => o.name);
-    const boardTasks = visibleTasks(store.all, schema, {
-      props: (clientFilter ? { client: clientFilter } : {}) as Record<string, string>,
-      search: query || undefined,
-      all: true,
-    });
+    const boardTasks = scopedAll;
     // Done columns hold everything ever finished: show the latest first
     // (or hide them, per Settings → List → Board shows Done).
     return buildColumns(statusNames, boardTasks)
@@ -304,7 +428,7 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
           }
         : col,
     );
-  }, [store.all, store.schema, clientFilter, query, settings.boardShowDone]);
+  }, [store.schema, scopedAll, settings.boardShowDone]);
 
   // open tasks per client, for the client picker
   const clientCounts = useMemo(() => {
@@ -354,9 +478,68 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshMs]);
+  // Connection check: every 30 s while online, every 10 s while offline so
+  // nt notices quickly when the internet comes back.
+  const offline = store.offlineSince !== null;
+  useEffect(() => {
+    const t = setInterval(() => void store.checkConnection(), offline ? NET_CHECK_MS.offline : NET_CHECK_MS.online);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offline]);
+  const netNow = useNow(15_000, true);
   const detailTask = store.all.find((t) => t.id === detailId) ?? current;
   // header(1) + margins(2) + footer(1) + table header(1) + spare row(1) + 1
   const viewRows = Math.max(3, rows - 8);
+
+  /** Keys that work the same in every view. Returns true when handled. */
+  const globalKey = (input: string, key: { tab?: boolean; shift?: boolean }): boolean => {
+    // input is "" for tab/arrows, and "1234".indexOf("") is 0: check length
+    const n = input.length === 1 ? "1234".indexOf(input) : -1;
+    if (n >= 0) return switchView(VIEW_ORDER[n]), true;
+    if (key.tab) {
+      const i = VIEW_ORDER.indexOf(lastView);
+      return switchView(VIEW_ORDER[(i + (key.shift ? -1 : 1) + VIEW_ORDER.length) % VIEW_ORDER.length]), true;
+    }
+    if (input === "?") return setHelp(true), true;
+    if (input === ",") return setSettingsOpen(true), true;
+    if (input === "c") return setClientPicking(true), true;
+    if (input === "u") return void store.undo(), true;
+    if (input === "/") {
+      store.setError(null);
+      setModeRaw("search");
+      return true;
+    }
+    if (input === "a") return openAdd(), true;
+    if (input === "r") {
+      store.setFlash(null);
+      void store.load(true);
+      return true;
+    }
+    if (input === "q") return exit(), true;
+    return false;
+  };
+  const switchView = (v: View) => {
+    if (v === "board") {
+      setColSel(0);
+      setCardSel(0);
+    }
+    if (v === "calendar") setCal((c) => ({ ...c, focus: "grid" }));
+    setMode(v);
+  };
+  const [addDefaults, setAddDefaults] = useState<Record<string, string>>({});
+  const openAdd = (extra: Record<string, string> = {}) => {
+    store.setError(null);
+    setAddDefaults({ ...(clientFilter ? { client: clientFilter } : {}), ...extra });
+    setModeRaw("add");
+  };
+  const openTask = (t: Task) => {
+    setDetailId(t.id);
+    setModeRaw("detail");
+  };
+  const browse = (t: Task) => {
+    openInBrowser(t.url);
+    store.setFlash("opened in browser");
+  };
 
   // list-mode keys
   useInput(
@@ -375,14 +558,9 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
         setHelp(true);
       } else if (key.return) {
         if (editCol !== null && editCols[editCol]) setPicking(true);
-        else if (current) {
-          setDetailId(current.id);
-          setMode("detail");
-        }
+        else if (current) openTask(current);
       } else if (input === "b") {
-        setColSel(0);
-        setCardSel(0);
-        setMode("board");
+        switchView("board");
       } else if (input === "d") {
         markDone(current);
       } else if (input === "s") {
@@ -402,20 +580,9 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
       } else if (input === "/") {
         store.setError(null);
         setMode("search");
-      } else if (input === "a") {
-        store.setError(null);
-        setMode("add");
       } else if (input === "o") {
-        if (current) {
-          openInBrowser(current.url);
-          store.setFlash("opened in browser");
-        }
-      } else if (input === "r") {
-        store.setFlash(null);
-        void store.load(true);
-      } else if (input === "q") {
-        exit();
-      }
+        if (current) browse(current);
+      } else globalKey(input, key);
     },
     { isActive: mode === "list" && !store.loading && !picking && !overlay },
   );
@@ -425,8 +592,8 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
     (_input, key) => {
       if (key.escape) {
         setQuery("");
-        setMode("list");
-      } else if (key.return) setMode("list");
+        back();
+      } else if (key.return) back();
     },
     { isActive: mode === "search" },
   );
@@ -460,35 +627,15 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
         setCardSel((s) => Math.min(Math.max(0, cardCount - 1), s + 1));
       else if (key.return) {
         const t = cur?.cards[cardSel];
-        if (t) {
-          setDetailId(t.id);
-          setMode("detail");
-        }
-      } else if (input === "u") void store.undo();
-      else if (input === "x") askTrash(cur?.cards[cardSel]);
-      else if (input === ",") setSettingsOpen(true);
-      else if (input === "?") setHelp(true);
-      else if (input === "b" || key.tab || key.escape) {
+        if (t) openTask(t);
+      } else if (input === "x") askTrash(cur?.cards[cardSel]);
+      else if (input === "b" || key.escape) {
         if (key.escape) store.dismissNotice();
-        setMode("list");
-      }
-      else if (input === "c") setClientPicking(true);
-      else if (input === "/") {
-        store.setError(null);
-        setMode("search");
-      } else if (input === "a") {
-        store.setError(null);
-        setMode("add");
+        switchView("list");
       } else if (input === "o") {
         const t = cur?.cards[cardSel];
-        if (t) {
-          openInBrowser(t.url);
-          store.setFlash("opened in browser");
-        }
-      } else if (input === "r") {
-        store.setFlash(null);
-        void store.load(true);
-      } else if (input === "q") exit();
+        if (t) browse(t);
+      } else globalKey(input, key);
     },
     { isActive: mode === "board" && !store.loading && !picking && !overlay },
   );
@@ -526,6 +673,10 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
         ? 2
         : 0;
   const clientLabel = clientFilter ?? "everyone";
+  const view: View = mode === "search" ? lastView : isView(mode) ? mode : lastView;
+  // content area: header 1 + gap 1 + footer gap 1 + footer 1 + spare 1
+  const contentRows = Math.max(6, rows - 6);
+  const screen = mode === "detail" ? "detail" : view;
   const activeProp = editCol !== null ? (editCols[editCol] ?? null) : null;
   const colsFit = Math.max(1, Math.floor((cols - 1) / COL_W));
   const boardOffset =
@@ -533,52 +684,111 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
       ? Math.min(colSel - colsFit + 1, Math.max(0, boardColumns.length - colsFit))
       : 0;
 
+  const openCount =
+    view === "board"
+      ? `${boardColumns.reduce((n, c) => n + c.cards.length, 0)} on board`
+      : view === "list"
+        ? `${tasks.length} open`
+        : `${scopedAll.filter((t) => !isDoneStatus(t.status)).length} open`;
+  const shortQuery = query.length > 20 ? query.slice(0, 19) + "…" : query;
+  const tabs = (compact: boolean): Seg => ({
+    key: "tabs",
+    prio: 95,
+    text: VIEW_ORDER.map((v, i) => (compact && v !== view ? ` ${i + 1} ` : ` ${i + 1} ${v} `)).join(""),
+    node: (
+      <>
+        {VIEW_ORDER.map((v, i) => (
+          <Text key={v} {...(v === view ? { ...base, color: ACCENT, bold: true } : muted)} inverse={v === view}>
+            {compact && v !== view ? ` ${i + 1} ` : ` ${i + 1} ${v} `}
+          </Text>
+        ))}
+      </>
+    ),
+  });
+  const accentSeg = (key: string, prio: number, label: string, value: string): Seg => ({
+    key,
+    prio,
+    text: label + value,
+    node: (
+      <Text>
+        <Text {...muted}>{label}</Text>
+        <Text {...base} color={ACCENT}>
+          {value}
+        </Text>
+      </Text>
+    ),
+  });
+  // Connection light: always shown, so you never have to guess.
+  const connectionSegs = (): Seg[] => {
+    const light = (color: string, label: string): Seg => ({
+      key: "net",
+      prio: 90,
+      text: `  ● ${label}`,
+      node: (
+        <Text color={color} bold>
+          {"  "}● {label}
+        </Text>
+      ),
+    });
+    const detail = (text: string, prio = 45): Seg => ({
+      key: "netDetail",
+      prio,
+      text,
+      node: <Text {...muted}>{text}</Text>,
+    });
+    if (store.offlineSince)
+      return [light("red", "offline"), detail(` · saved ${clock(store.offlineSince)} · read-only`, 85)];
+    const contact = store.contactAt;
+    if (!contact) return [light("yellow", "connecting…")];
+    if (netNow.getTime() - contact > NET_STALE_MS)
+      return [light("yellow", "no answer"), detail(` · since ${clock(contact)}`)];
+    return [light("green", "online"), detail(` · checked ${clock(contact)}`)];
+  };
+  const segs = (compact: boolean): Seg[] =>
+    [
+      { key: "brand", prio: 100, text: "▓▓ nt", node: <Text {...base} bold color={ACCENT}>▓▓ nt</Text> },
+      tabs(compact),
+      accentSeg("client", 80, "  client:", clientLabel),
+      today ? accentSeg("today", 70, " · ", "due≤today") : null,
+      sort !== "due" ? accentSeg("sort", 65, " · sort:", sort) : null,
+      query ? accentSeg("search", 75, " · search:", shortQuery) : null,
+      { key: "count", prio: 60, text: ` · ${openCount}`, node: <Text {...muted}> · {openCount}</Text> },
+      ...connectionSegs(),
+      store.loading
+        ? {
+            key: "loading",
+            prio: 30,
+            text: "  ⠋ refreshing",
+            node: (
+              <Text {...muted}>
+                {"  "}
+                <Spinner /> refreshing
+              </Text>
+            ),
+          }
+        : null,
+    ].filter((x): x is Seg => x !== null);
+  // Full tab names unless that would hide something important (client,
+  // search, offline…); then the tabs shrink to numbers first.
+  const fullSegs = segs(false);
+  const fullFit = fitSegments(fullSegs, cols - 2);
+  const headerSegments =
+    fullFit && fullSegs.every((sg) => sg.prio < 60 || fullFit.includes(sg))
+      ? fullFit
+      : fitSegments(segs(true), cols - 2, true)!;
+
   return (
     // Height is one row short of the terminal on purpose: when Ink's output
     // fills the whole screen it clears the terminal on every frame (flicker).
     <Box flexDirection="column" width={cols} height={rows - 1} paddingX={1} paddingY={0}>
-      {/* header: flat sibling texts (nested texts get mis-measured and wrap/cut) */}
-      <Box flexShrink={0} overflow="hidden">
-        <Text {...base} bold color={ACCENT}>
-          ▓▓ nt
-        </Text>
-        <Text {...muted}> · notion tasks  client:</Text>
-        <Text {...base} color={ACCENT}>
-          {clientLabel}
-        </Text>
-        {today ? <Text {...muted}> · </Text> : null}
-        {today ? (
-          <Text {...base} color={ACCENT}>
-            due≤today
-          </Text>
-        ) : null}
-        {sort !== "due" ? <Text {...muted}> · sort:</Text> : null}
-        {sort !== "due" ? (
-          <Text {...base} color={ACCENT}>
-            {sort}
-          </Text>
-        ) : null}
-        {query ? <Text {...muted}> · search:</Text> : null}
-        {query ? (
-          <Text {...base} color={ACCENT}>
-            {query}
-          </Text>
-        ) : null}
-        <Text {...muted}>
-          {" · "}
-          {mode === "board" ? `${boardColumns.reduce((n, c) => n + c.cards.length, 0)} on board` : `${tasks.length} open`}
-        </Text>
-        {store.offlineSince ? (
-          <Text color="red" bold>
-            {"  "}● offline · saved {clock(store.offlineSince)} · read-only
-          </Text>
-        ) : null}
-        {store.loading ? (
-          <Text {...muted}>
-            {"  "}
-            <Spinner /> refreshing
-          </Text>
-        ) : null}
+      {/* header: segments that never shrink; the least important ones are
+          dropped when the terminal is too narrow (Ink would squeeze them) */}
+      <Box flexShrink={0} overflow="hidden" height={1}>
+        {headerSegments.map((seg) => (
+          <Box key={seg.key} flexShrink={0}>
+            {seg.node}
+          </Box>
+        ))}
       </Box>
 
       <Box marginTop={1} flexDirection="column" flexGrow={1}>
@@ -607,18 +817,76 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
             maxLines={rows - 9}
           />
         ) : help ? (
-          <Help onClose={() => setHelp(false)} />
+          <Help onClose={() => setHelp(false)} lines={rows - 6} width={cols - 2} />
         ) : mode === "add" ? (
           <AddForm
             schema={schema}
-            defaults={clientFilter ? { client: clientFilter } : {}}
+            defaults={addDefaults}
             onCreated={(t) => {
               store.addTaskLocal(t);
-              setMode("list");
+              back();
             }}
-            onCancel={() => setMode("list")}
+            onCancel={back}
           />
-        ) : mode === "board" ? (
+        ) : screen === "calendar" ? (
+          <Calendar
+            tasks={scopedAll}
+            schema={schema}
+            width={cols - 2}
+            height={contentRows - overlayRows}
+            today={todayISO(dayNow)}
+            weekStart={settings.weekStart}
+            state={cal}
+            setState={setCal}
+            active={mode === "calendar" && !store.loading && !picking && !overlay}
+            glowId={store.glowId}
+            onOpen={openTask}
+            onDone={markDone}
+            onStart={(t) => void store.mutateStatus(t.id, "In progress")}
+            onTrash={askTrash}
+            onBrowser={browse}
+            onShift={(t, d) => {
+              const due = dueDateProp(schema)?.name;
+              if (due) void store.shiftDate(t.id, due, d);
+            }}
+            onAdd={(day) => {
+              const due = dueDateProp(schema)?.name;
+              openAdd(due ? { [due]: day } : {});
+            }}
+            onBack={() => {
+              store.dismissNotice();
+              switchView("list");
+            }}
+            onNotice={(m) => store.setFlash(m)}
+            onOtherKey={(i, k) => void globalKey(i, k)}
+          />
+        ) : screen === "dashboard" ? (
+          <Dashboard
+            tasks={scopedAll}
+            schema={schema}
+            width={cols - 2}
+            height={contentRows - overlayRows}
+            selId={dashSel}
+            setSelId={setDashSel}
+            active={mode === "dashboard" && !store.loading && !picking && !overlay}
+            clock24={settings.clock24}
+            blink={fx("blink")}
+            syncedAt={store.syncedAt}
+            offlineSince={store.offlineSince}
+            refreshMs={refreshMs}
+            clientLabel={clientLabel}
+            onOpen={openTask}
+            onDone={markDone}
+            onStart={(t) => void store.mutateStatus(t.id, "In progress")}
+            onTrash={askTrash}
+            onBrowser={browse}
+            onBack={() => {
+              store.dismissNotice();
+              switchView("list");
+            }}
+            onOtherKey={(i, k) => void globalKey(i, k)}
+          />
+        ) : screen === "board" ? (
           <Board
             columns={boardColumns}
             colSel={colSel}
@@ -639,12 +907,9 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
             onSave={(prop, raw) => void store.mutateProp(detailTask.id, prop, raw)}
             onBack={() => {
               store.dismissNotice();
-              setMode("list");
+              back();
             }}
-            onOpen={() => {
-              openInBrowser(detailTask.url);
-              store.setFlash("opened in browser");
-            }}
+            onOpen={() => browse(detailTask)}
             onStatus={(st) => (st === "Done" ? markDone(detailTask) : void store.mutateStatus(detailTask.id, st))}
             onUndo={() => void store.undo()}
             onHelp={() => setHelp(true)}
@@ -756,12 +1021,22 @@ export function App({ onRelogin, onLoggedOut, startInSettings = false }: AppProp
             </Text>
           ) : (
             <Text {...muted} wrap="truncate-end">
-              ? help · enter open · d done · s start · u undo · a add · / search{query ? " (esc clears)" : ""} · t today · v sort · c client · b board · x trash · , settings · q quit
+              ? help · enter open · d done · s start · u undo · a add · / search{query ? " (esc clears)" : ""} · t today · v sort · c client · tab view · x trash · , settings · q quit
             </Text>
           )
         ) : mode === "board" ? (
           <Text {...muted} wrap="truncate-end">
-            ? help · ←→ ↑↓ move · {"< >"} move card · enter open · u undo · x trash · b list · c client · a add · q quit
+            ? help · ←→ ↑↓ move · {"< >"} move card · enter open · u undo · x trash · tab view · c client · a add · q quit
+          </Text>
+        ) : mode === "calendar" ? (
+          <Text {...muted} wrap="truncate-end">
+            {cal.focus === "day"
+              ? "↑↓ task · enter open · < > move a day · d done · s start · x trash · u undo · esc back to days"
+              : "? help · ←→ ↑↓ day/week · [ ] month · t today · enter day's tasks · a add on day · tab view · q quit"}
+          </Text>
+        ) : mode === "dashboard" ? (
+          <Text {...muted} wrap="truncate-end">
+            ? help · ↑↓ focus list · enter open · d done · s start · o Notion · tab view · c client · r reload · q quit
           </Text>
         ) : (
           <Text {...muted}> </Text>

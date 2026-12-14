@@ -19,6 +19,7 @@ vi.mock("../notion/schema.js", () => ({
   getCachedSchemaSync: vi.fn(() => schema),
 }));
 vi.mock("../notion/queries.js", () => ({
+  pingNotion: vi.fn(async () => {}),
   queryAllTasks: vi.fn(),
   updateTask: vi.fn(),
   getTask: vi.fn(),

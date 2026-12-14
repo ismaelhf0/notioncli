@@ -7,6 +7,8 @@ import {
   SORTS,
   Settings,
   THEMES,
+  VIEWS,
+  WEEK_STARTS,
   effectOn,
   effectiveRefreshMs,
   effectiveTheme,
@@ -106,6 +108,29 @@ export function SettingsScreen({ settings: s, onChange, clients, account, onRelo
       step: (d) => set({ defaultClient: cycle(clientChoices, clientChoices.includes(s.defaultClient) ? s.defaultClient : null, d) }),
     },
     { kind: "toggle", key: "done", label: "Board shows Done", on: s.boardShowDone, flip: () => set({ boardShowDone: !s.boardShowDone }) },
+
+    { kind: "section", label: "Views" },
+    {
+      kind: "choice",
+      key: "startView",
+      label: "Open nt on",
+      value: s.startView,
+      step: (d) => set({ startView: cycle(VIEWS, s.startView, d) }),
+    },
+    {
+      kind: "choice",
+      key: "weekStart",
+      label: "Week starts on",
+      value: s.weekStart,
+      step: (d) => set({ weekStart: cycle(WEEK_STARTS, s.weekStart, d) }),
+    },
+    {
+      kind: "choice",
+      key: "clock",
+      label: "Clock",
+      value: s.clock24 ? "24-hour" : "12-hour",
+      step: () => set({ clock24: !s.clock24 }),
+    },
 
     { kind: "section", label: "Sync & safety" },
     {

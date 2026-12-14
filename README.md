@@ -109,6 +109,7 @@ Press `?` any time for the key reference.
 | `o` | open the task in Notion |
 | `r` | reload from Notion |
 | `b` | kanban board |
+| `1` `2` `3` `4` / `tab` | switch view: dashboard · list · board · calendar |
 | `,` | settings (also `nt settings`) |
 | `?` | help |
 | `q` | quit |
@@ -117,6 +118,12 @@ The list refreshes from Notion every 60 seconds (set `NT_REFRESH=<seconds>`,
 `0` turns it off), so edits made elsewhere show up on their own. Before saving a
 change, nt checks Notion still has the value you were looking at; if someone
 changed that field meanwhile, nothing is overwritten and your view updates.
+
+The light at the top right always says whether nt can reach Notion:
+green **● online** (with the time of the last answer), yellow **● connecting…**
+or **● no answer**, red **● offline**. nt checks every 30 seconds (every 10
+while offline) with a tiny request, so it notices when the connection drops
+and when it comes back.
 
 Offline? nt shows the last list it loaded, marked read-only, and `nt ls` does
 the same.
@@ -143,6 +150,24 @@ Changes are **optimistic**: the list updates instantly; if Notion rejects the
 call, only that field is put back and an error line explains why. `u` undoes. Piping `nt` to a non-TTY falls
 back to the plain `nt ls` list.
 
+#### Calendar (`3`)
+A month grid with every dated task on its day (ranges on every day they
+cover; `!` overdue, `✓` done, `↔` range). `←→ ↑↓` day/week, `[ ]` month,
+`t` today. `enter` lists the day's tasks: `enter` opens one, `<` `>` move it a
+day earlier/later (time and end date kept, `u` undoes), `d` `s` `x` `o` as in
+the list. `a` adds a task already due on the selected day. Wide terminals
+show the day beside the month.
+
+#### Dashboard (`4`)
+Big clock, date and week, sync status, tiles (overdue, due today, next 7
+days, open, done today / 7 days, no date, done total), a FOCUS list
+(overdue → next 7 days; `↑↓ enter` opens, `d s x o` act on it), status bars,
+open tasks by every select property (Priority, client, …), a 14-day "done"
+sparkline (counted by last edit) and recently finished tasks. Panels are
+packed to the window, so nothing overflows at any size.
+
+Client filter and search apply to every view.
+
 #### Settings (`,` or `nt settings`)
 Changes apply right away and are saved to `~/.config/nt/settings.json`
 (owner-only):
@@ -151,6 +176,7 @@ Changes apply right away and are saved to `~/.config/nt/settings.json`
   blinking cursor, flicker, afterglow.
 - **List**: default sort, start with the Today filter, default client, show the
   Done column on the board.
+- **Views**: which view nt opens on, week starts Monday/Sunday, 24/12-hour clock.
 - **Sync & safety**: auto-refresh (off / 30s / 1 min / 5 min), ask before
   marking Done, ask before trash.
 - **Account**: which database you're connected to (enter to switch database or

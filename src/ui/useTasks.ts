@@ -1,8 +1,9 @@
+import { shiftDateString } from "../lib/calendar.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fx, GLOW_MS } from "./fx.js";
 import { PropValue, Schema, Task } from "../notion/types.js";
 import { getCachedSchemaSync, getSchema } from "../notion/schema.js";
-import { getTask, queryAllTasks, trashTask, updateTask } from "../notion/queries.js";
+import { getTask, pingNotion, queryAllTasks, trashTask, updateTask } from "../notion/queries.js";
 import { applyFilters, sortTasks, FilterSpec, SortMode } from "../lib/filters.js";
 import { resolveStatusName, statusPayload } from "../commands/context.js";
 import { buildPayload, localFromPayload, restorePayload } from "../lib/values.js";
@@ -21,6 +22,8 @@ interface State {
   offlineSince: number | null;
   /** Last time the list was loaded from Notion. */
   syncedAt: number | null;
+  /** Last time Notion answered anything (load, save or connection check). */
+  contactAt: number | null;
   /** When the current flash/error line disappears (epoch ms). */
   noticeUntil: number | null;
 }
@@ -45,6 +48,7 @@ export function useTasks() {
     glowId: null,
     offlineSince: null,
     syncedAt: null,
+    contactAt: null,
     noticeUntil: null,
   });
   const glowTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -95,6 +99,7 @@ export function useTasks() {
         loading: false,
         offlineSince: null,
         syncedAt: Date.now(),
+        contactAt: Date.now(),
         error: s.offlineSince ? null : s.error,
         flash: s.offlineSince ? "back online" : s.flash,
       }));
@@ -242,6 +247,8 @@ export function useTasks() {
           all: s.all.map((t) => (t.id === taskId ? setField(t, prevValue, prevStatus) : t)),
           flash: null,
           error: `Not saved, change undone: ${err instanceof Error ? err.message : String(err)}`,
+          // the save couldn't reach Notion: say so in the header right away
+          offlineSince: isOffline(err) ? (s.offlineSince ?? s.syncedAt ?? Date.now()) : s.offlineSince,
         }));
       }
     },
@@ -302,6 +309,30 @@ export function useTasks() {
         local,
         property,
         `${short(task.title)} · ${propName} → ${propValueToString(local) || "—"} · u undo`,
+        true,
+      );
+    },
+    [applyChange],
+  );
+
+  /**
+   * Move a task's date by `days`, keeping its time and end date (a range
+   * moves as a whole). Undoable like any edit.
+   */
+  const shiftDate = useCallback(
+    async (taskId: string, propName: string, days: number) => {
+      const task = stateRef.current.all.find((t) => t.id === taskId);
+      const v = task?.values[propName];
+      if (!task || !v || v.type !== "date" || !v.start || days === 0) return;
+      const start = shiftDateString(v.start, days);
+      const end = v.end ? shiftDateString(v.end, days) : null;
+      const local: PropValue = { type: "date", start, end };
+      await applyChange(
+        taskId,
+        propName,
+        local,
+        { [propName]: { date: { start, end } } },
+        `${short(task.title)} → ${start.slice(0, 10)} · u undo`,
         true,
       );
     },
@@ -401,11 +432,40 @@ export function useTasks() {
     [triggerGlow],
   );
 
+  /**
+   * Ask Notion if it's there (tiny request). Keeps the header's online light
+   * honest even when auto-refresh is off, and notices when the connection
+   * comes back: then the list is reloaded and edits are allowed again.
+   */
+  const checking = useRef(false);
+  const checkConnection = useCallback(async () => {
+    if (checking.current) return;
+    checking.current = true;
+    let reachable = true;
+    try {
+      await pingNotion();
+    } catch (err) {
+      // Any answer from Notion (even an error) means the network is fine.
+      reachable = !isOffline(err);
+    } finally {
+      checking.current = false;
+    }
+    if (!reachable) {
+      setState((s) => (s.offlineSince ? s : { ...s, offlineSince: s.syncedAt ?? Date.now() }));
+    } else if (stateRef.current.offlineSince) {
+      await load(false, true); // clears offline + "back online" on success
+    } else {
+      setState((s) => ({ ...s, contactAt: Date.now() }));
+    }
+  }, [load]);
+
   return {
     ...state,
     load,
+    checkConnection,
     mutateStatus,
     mutateProp,
+    shiftDate,
     trash,
     undo,
     canUndo: () => undoStack.current.length > 0,

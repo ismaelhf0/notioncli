@@ -9,7 +9,7 @@ Node 20, TypeScript, ESM. Notion SDK `@notionhq/client` API `2025-09-03`
 - **Part 2** (Ink TUI) — done.
 - **Mods done:** fullscreen (alt-screen + OSC), dropdown pickers + inline list
   edit, green-phosphor CRT theme, Track-B ANSI animations, kanban board.
-- 99 tests pass. `npm run typecheck`, `npm test`, `npm run build` all clean.
+- 118 tests pass. `npm run typecheck`, `npm test`, `npm run build` all clean.
 
 ## How the user works (important)
 - Likes **omarchy / retro CLI** aesthetic. Approves direction before big builds;
@@ -108,6 +108,26 @@ Only the `›` arrow blinks (user asked: not the whole title).
 - Help is two columns so it fits 24 rows (Ink squashes overflowing boxes and lines overlap).
 - Titles trimmed; date-times shown local `YYYY-MM-DD HH:mm`.
 
+## Calendar + Dashboard views (2026-12-14)
+- Views: dashboard/list/board/calendar (`VIEW_ORDER`), keys 1-4 + tab/shift+tab
+  (`globalKey` in App handles keys shared by every view; views call
+  `onOtherKey`). `lastView` = where task view / add / search return to;
+  `screen` decides content (detail wins over view). Search overlays any view.
+- Pure maths in `lib/calendar.ts` (monthGrid, shiftMonth, isoWeek, tasksByDay
+  with MAX_SPAN clip, localDay: date-times → local day, dashboardStats,
+  sparkline/bar). Tested in calendar.test.ts.
+- `ui/Calendar.tsx`: state lifted to App (`CalendarState`, selection by task id).
+  `< >` → `store.shiftDate` (keeps time/end, undoable). Wide ≥100 cols: day panel
+  beside grid; narrow: panel replaces grid while in a day.
+- `ui/Dashboard.tsx`: `useNow(1000)` clock (aligned to the second); panels
+  declare their height and `Column` packs them, so it never overflows.
+  "done per day" uses lastEditedTime of done tasks (labelled as such).
+- Header = segments with priorities (`fitSegments`): tabs shrink to numbers
+  before client/search/sort/offline get dropped. Each segment in a
+  non-shrinking Box (Ink squeezes sibling Texts otherwise).
+- Help is paged (`helpPages`) to the terminal height.
+- Measured: dashboard ticking = 0 full clears (only the initial one).
+
 ## Bottom message line = toast (2026-12-14)
 - User LOVES the "✓ … · u undo" line after actions: every new action should report
   what it did there. It must behave like a toast: auto-clears after
@@ -141,6 +161,12 @@ Only the `›` arrow blinks (user asked: not the whole title).
   and use a fake secret-tool on PATH — never the real keyring.
 - **Offline**: `NtError(code "offline")`; `lib/taskcache.ts` saves tasks.json after
   every successful load; TUI + `nt ls` fall back to it read-only (`offlineSince`).
+- **Connection light** (header, prio 90): `useTasks.checkConnection()` pings
+  `users.me` (`pingNotion`) every 30 s online / 10 s offline (App interval).
+  Ping ok while offline → quiet reload clears offline. `contactAt` = last answer;
+  older than 75 s → yellow "no answer". A save failing with an offline error
+  also flips the light. Gotcha: `"1234".indexOf("")` is 0, so `globalKey`
+  checks `input.length === 1` (tab used to jump to view 1).
 - **Auto-refresh**: quiet `load(false, true)` every NT_REFRESH s (default 60, min 15,
   0 off); skipped while writes pending or a form/picker/overlay is open. Cursor
   follows the task id across refreshes/re-sorts.

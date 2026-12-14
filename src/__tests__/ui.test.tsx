@@ -47,6 +47,7 @@ const fixture = () => [
 const remote = { tasks: fixture() as any[] };
 
 vi.mock("../notion/queries.js", () => ({
+  pingNotion: vi.fn(async () => {}),
   queryAllTasks: vi.fn(async () => structuredClone(remote.tasks)),
   updateTask: vi.fn(async (id: string, props: Record<string, any>) => {
     const t = remote.tasks.find((x) => x.id === id);
@@ -374,5 +375,96 @@ describe("App (Ink)", () => {
     await flush();
     expect(lastFrame() ?? "").not.toContain("→ Done");
     expect(lastFrame() ?? "").toContain("? help");
+  });
+
+  it("4 opens the calendar on this month; < > move a task a day (undo restores)", async () => {
+    const { todayISO, addDays } = await import("../lib/dates.js");
+    const { monthTitle } = await import("../lib/calendar.js");
+    const today = todayISO();
+    remote.tasks[0].values["Due date"] = { type: "date", start: today, end: null };
+    const { updateTask } = await import("../notion/queries.js");
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await waitFor(lastFrame, "First task");
+    stdin.write("4");
+    await waitFor(lastFrame, monthTitle(today));
+    expect(lastFrame() ?? "").toContain(monthTitle(today));
+    stdin.write("\r"); // into the day's tasks
+    await flush();
+    stdin.write(">");
+    await waitFor(lastFrame, "u undo");
+    expect(updateTask).toHaveBeenLastCalledWith(
+      "1",
+      { "Due date": { date: { start: addDays(today, 1), end: null } } },
+      expect.anything(),
+    );
+    stdin.write("u");
+    await flush();
+    await flush();
+    expect(remote.tasks[0].values["Due date"].start).toBe(today);
+  });
+
+  it("task view opened from the calendar goes back to the calendar", async () => {
+    const { todayISO } = await import("../lib/dates.js");
+    const { monthTitle } = await import("../lib/calendar.js");
+    remote.tasks[0].values["Due date"] = { type: "date", start: todayISO(), end: null };
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await waitFor(lastFrame, "First task");
+    stdin.write("4");
+    await flush();
+    stdin.write("\r");
+    await flush();
+    stdin.write("\r"); // open the task
+    await waitFor(lastFrame, "Name");
+    stdin.write("\x1b");
+    await waitFor(lastFrame, monthTitle(todayISO()));
+    expect(lastFrame() ?? "").toContain(monthTitle(todayISO()));
+  });
+
+  it("1 shows the dashboard; tab cycles back to the list", async () => {
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await waitFor(lastFrame, "First task");
+    stdin.write("1");
+    await waitFor(lastFrame, "overdue");
+    const frame = lastFrame() ?? "";
+    expect(frame).toContain("FOCUS");
+    expect(frame).toContain("First task"); // overdue since 2020
+    stdin.write("\t");
+    await waitFor(lastFrame, "TASK");
+    expect(lastFrame() ?? "").toContain("TASK");
+  });
+  it("tab from the list goes to the board (not back to view 1)", async () => {
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await waitFor(lastFrame, "First task");
+    stdin.write("\t");
+    await waitFor(lastFrame, "move card");
+    expect(lastFrame() ?? "").toContain("move card"); // board footer
+  });
+
+  it("header light: online, offline after a failed save, back online on the next check", async () => {
+    const { NtError, OFFLINE_MESSAGE } = await import("../notion/client.js");
+    const { getTask, pingNotion } = await import("../notion/queries.js");
+    const { App } = await import("../ui/App.js");
+    const { lastFrame, stdin } = render(createElement(App));
+    await waitFor(lastFrame, "First task");
+    expect(lastFrame() ?? "").toContain("● online");
+    // only intervals are faked: the connection check runs on one
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      vi.mocked(getTask).mockRejectedValueOnce(new NtError(OFFLINE_MESSAGE, "offline"));
+      stdin.write("d");
+      await waitFor(lastFrame, "● offline");
+      expect(lastFrame() ?? "").toContain("● offline");
+      expect(pingNotion).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(10_000); // offline: checks every 10 s
+      expect(pingNotion).toHaveBeenCalledTimes(1);
+      await waitFor(lastFrame, "● online");
+      expect(lastFrame() ?? "").toContain("● online");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
